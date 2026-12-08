@@ -1,0 +1,18 @@
+# Design docs（设计文档，不进 git）
+design/
+
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# 构建产物
+QieXuXing.app/

@@ -1,0 +1,222 @@
+{
+  "sourceLanguage" : "zh-Hans",
+  "strings" : {
+    "何妨吟啸且徐行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Walk on, unhurried" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "何妨吟嘯且徐行" } }
+      }
+    },
+    "莫听穿林打叶声" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Heed not the rain through leaves" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "莫聽穿林打葉聲" } }
+      }
+    },
+    "距下次休息" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Until next break" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "距下次休息" } }
+      }
+    },
+    "休息中 · 离开屏幕" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Resting · Step away" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息中 · 離開螢幕" } }
+      }
+    },
+    "已休息 · 动动键鼠继续" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rested · Move mouse to resume" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "已休息 · 動動鍵鼠繼續" } }
+      }
+    },
+    "后休息" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "to break" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "後休息" } }
+      }
+    },
+    "休息" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rest" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息" } }
+      }
+    },
+    "设置" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "設定" } }
+      }
+    },
+    "退出" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quit" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "結束" } }
+      }
+    },
+    "时间" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Timing" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時間" } }
+      }
+    },
+    "工作区间" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Work interval" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "工作區間" } }
+      }
+    },
+    "休息时长" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Break duration" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息時長" } }
+      }
+    },
+    "空闲判定" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Idle detection" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "空閒判定" } }
+      }
+    },
+    "自然休息阈值" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Natural break threshold" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "自然休息閾值" } }
+      }
+    },
+    "摩擦" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Friction" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "摩擦" } }
+      }
+    },
+    "跳过次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip limit" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過次數" } }
+      }
+    },
+    "推迟次数" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone limit" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲次數" } }
+      }
+    },
+    "禁点时长" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Button lock delay" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "禁點時長" } }
+      }
+    },
+    "通用" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "General" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "一般" } }
+      }
+    },
+    "外观" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Appearance" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "外觀" } }
+      }
+    },
+    "语言" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Language" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "語言" } }
+      }
+    },
+    "登录时启动" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Launch at login" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "登入時啟動" } }
+      }
+    },
+    "跟随系统" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Follow system" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跟隨系統" } }
+      }
+    },
+    "跟随系统（简体 / 繁体 / English）" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Follow system (Simplified / Traditional / English)" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跟隨系統（簡體 / 繁體 / English）" } }
+      }
+    },
+    "添加时段" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Add window" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "新增時段" } }
+      }
+    },
+    "时段强制（午休 / 夜间）" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Scheduled breaks (lunch / night)" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段強制（午休 / 夜間）" } }
+      }
+    },
+    "启用时段强制" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable scheduled breaks" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "啟用時段強制" } }
+      }
+    },
+    "名称" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "名稱" } }
+      }
+    },
+    "离开键鼠超过此时间，判定已休息，重新计时。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Away from keyboard longer than this counts as rested and resets the timer." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "離開鍵鼠超過此時間，判定已休息，重新計時。" } }
+      }
+    },
+    "跳过与推迟互斥；连续工作封顶 90 分钟。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip and postpone are mutually exclusive; continuous work caps at 90 minutes." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過與推遲互斥；連續工作上限 90 分鐘。" } }
+      }
+    },
+    "时段内不弹跳过，只能推迟 2 次；跨零点如 23:00—07:00。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "During a window, no skip—postpone up to 2 times; supports crossing midnight (e.g. 23:00–07:00)." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段內不彈跳過，只能推遲 2 次；跨零點如 23:00—07:00。" } }
+      }
+    },
+    "动动键盘或鼠标，继续" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Move your mouse or keyboard to resume" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "動動鍵盤或滑鼠，繼續" } }
+      }
+    },
+    "休息 %lld 分钟 · 离开屏幕" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rest %lld min · Step away" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息 %lld 分鐘 · 離開螢幕" } }
+      }
+    },
+    "（预设 %lld 分钟）" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "(Preset: %lld min)" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "（預設 %lld 分鐘）" } }
+      }
+    },
+    "%lld 秒后可操作" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Actionable in %lld s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 秒後可操作" } }
+      }
+    },
+    "且徐行 · 设置" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "QieXuXing · Settings" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "且徐行 · 設定" } }
+      }
+    }
+  },
+  "version" : 1
+}

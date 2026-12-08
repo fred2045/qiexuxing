@@ -1,0 +1,109 @@
+import Foundation
+
+/// 时段强制窗口（如午休 12:30–13:30、夜间 23:00–07:00）。
+/// 支持跨零点：当 start > end 时表示跨越午夜。
+public struct TimeWindow: Equatable, Sendable, Codable, Identifiable {
+    public var id: UUID = UUID()
+    public var label: String = ""
+    public var startHour: Int = 12
+    public var startMinute: Int = 30
+    public var endHour: Int = 13
+    public var endMinute: Int = 30
+    public var isEnabled: Bool = true
+
+    /// 判断某时刻（小时、分钟）是否落在该窗口内，支持跨零点。
+    public func contains(hour: Int, minute: Int) -> Bool {
+        let now = hour * 60 + minute
+        let start = startHour * 60 + startMinute
+        let end = endHour * 60 + endMinute
+        if start <= end {
+            return now >= start && now < end
+        } else {
+            // 跨零点：如 23:00–07:00
+            return now >= start || now < end
+        }
+    }
+
+    public init(
+        id: UUID = UUID(), label: String = "", startHour: Int = 12, startMinute: Int = 30,
+        endHour: Int = 13, endMinute: Int = 30, isEnabled: Bool = true
+    ) {
+        self.id = id; self.label = label; self.startHour = startHour; self.startMinute = startMinute
+        self.endHour = endHour; self.endMinute = endMinute; self.isEnabled = isEnabled
+    }
+
+    public var startText: String {
+        String(format: "%02d:%02d", startHour, startMinute)
+    }
+
+    public var endText: String {
+        String(format: "%02d:%02d", endHour, endMinute)
+    }
+}
+
+/// 摩擦规则（值类型，便于单测互斥/限额/封顶）。
+public struct FrictionPolicy: Equatable, Sendable, Codable {
+    /// 跳过次数上限（每次提醒周期内）。连续工作防护 = 1；时段强制 = 0。
+    public var skipLimit: Int = 1
+    /// 推迟次数上限（每次提醒周期内）。
+    public var postponeLimit: Int = 4
+    /// 每次推迟的分钟数（秒）。
+    public var postponeDurationSeconds: Int = 10 * 60
+    /// 遮罩弹出后按钮禁点秒数（可配 5 / 10）。
+    public var buttonDelaySeconds: Int = 10
+
+    public init(skipLimit: Int = 1, postponeLimit: Int = 4, postponeDurationSeconds: Int = 10 * 60, buttonDelaySeconds: Int = 10) {
+        self.skipLimit = skipLimit; self.postponeLimit = postponeLimit
+        self.postponeDurationSeconds = postponeDurationSeconds; self.buttonDelaySeconds = buttonDelaySeconds
+    }
+}
+
+/// 可配置参数。默认值来自需求文档 §10，全部可在设置页修改。
+public struct BreakConfig: Equatable, Sendable, Codable {
+    /// 工作区间（秒），默认 45 分钟（一节课）。
+    public var workIntervalSeconds: Int = 45 * 60
+    /// 长休息时长（秒），默认 5 分钟。
+    public var restDurationSeconds: Int = 5 * 60
+    /// 提前提醒提前量（秒）。
+    public var warningLeadSeconds: Int = 30
+
+    /// 自然休息阈值（秒）：空闲超过此值判定"已休息"，工作区间归零。
+    /// 默认 5 分钟；档位 Off(0)/5/10/15 分钟。
+    public var naturalBreakSeconds: Int = 5 * 60
+    /// AFK 短停顿阈值（秒）：空闲 ≤ 此值算真实活动，> 此值进入短停顿（不计入、不清零）。
+    public var afkThresholdSeconds: Int = 90
+
+    /// 连续工作防护的摩擦规则。
+    public var friction = FrictionPolicy()
+    /// 时段强制的摩擦规则（更强：不可跳过，只推迟 2 次）。
+    public var scheduleFriction = FrictionPolicy(skipLimit: 0, postponeLimit: 2)
+
+    /// 时段强制窗口（午休/夜间，可增删）。
+    public var scheduleWindows: [TimeWindow] = []
+    /// 时段强制总开关。
+    public var scheduleEnabled: Bool = false
+
+    /// 按触发来源取对应摩擦规则。
+    public init() {}
+
+    public func friction(for trigger: BreakTrigger) -> FrictionPolicy {
+        switch trigger {
+        case .workInterval: return friction
+        case .schedule: return scheduleFriction
+        }
+    }
+
+    /// 自然休息阈值档位（供设置页展示）。
+    public static let naturalBreakOptions: [(label: String, seconds: Int)] = [
+        ("关闭", 0),
+        ("5 分钟", 5 * 60),
+        ("10 分钟", 10 * 60),
+        ("15 分钟", 15 * 60),
+    ]
+
+    /// 禁点时长档位。
+    public static let buttonDelayOptions: [(label: String, seconds: Int)] = [
+        ("5 秒", 5),
+        ("10 秒", 10),
+    ]
+}
