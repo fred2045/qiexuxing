@@ -158,20 +158,15 @@ final class AppModel: ObservableObject {
     func postpone() { engine.handle(.postpone); persistState() }
     func skip() { engine.handle(.skip); persistState() }
 
-    /// 配置变更后重建状态机（MVP：运行期改配置以重启调度器生效）。
+    /// 配置变更后原地更新状态机：保留当前工作/休息进度。
+    ///
+    /// 旧实现 `BreakEngine(config:)` 重建 engine → activeSeconds 归零 → 倒计时跳回 45:00。
+    /// 用户只是改了个无关参数（甚至选回原值）也会中招。现在只同步阈值，进度不动；
+    /// 值根本没变时连 updateConfig 都跳过。
     func applyConfig() {
         saveConfig()
-        let wasRunning = timer != nil
-        stop()
-        engine.onStateChange = nil
-
-        let newEngine = BreakEngine(config: config)
-        self.engine = newEngine
-        self.state = newEngine.state
-        self.triggeredWindowsToday.removeAll()
-        bindEngine()
-
-        if wasRunning { start() }
+        guard engine.config != config else { return }
+        engine.updateConfig(config)
     }
 
     // MARK: - 时段强制

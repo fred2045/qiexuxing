@@ -13,8 +13,8 @@ public final class BreakEngine {
     /// 当前状态（外部只读）。
     public private(set) var state: BreakState
 
-    /// 配置。仅在 init 时注入；运行期修改配置请重建 engine（MVP 阶段）。
-    public let config: BreakConfig
+    /// 配置。运行期由 updateConfig 原地更新，不再重建 engine。
+    public private(set) var config: BreakConfig
 
     /// 状态变化回调（每次 handle 后触发），供 App 层桥接到 UI 观察。
     public var onStateChange: ((BreakState) -> Void)?
@@ -111,6 +111,18 @@ public final class BreakEngine {
         case .triggerSchedule(let remainingSeconds, let endTimeText, let deadline):
             triggerSchedule(remainingSeconds: remainingSeconds, endTimeText: endTimeText, deadline: deadline)
         }
+        onStateChange?(state)
+    }
+
+    /// 运行期更新配置，保留当前进度（工作累计、休息倒计时、摩擦额度等）。
+    ///
+    /// 与"重建 engine"的本质区别：重建会把 activeSeconds 清零，导致用户只是在设置里
+    /// 改了个无关参数（甚至选回原值）就看到倒计时跳回 45:00（实机 bug）。
+    /// 只同步 UI 展示用的两个阈值到 state；其余进度字段原地延续，下次 tick 自然按新规则走。
+    public func updateConfig(_ newConfig: BreakConfig) {
+        config = newConfig
+        state.workIntervalSeconds = newConfig.workIntervalSeconds
+        state.warningLeadSeconds = newConfig.warningLeadSeconds
         onStateChange?(state)
     }
 

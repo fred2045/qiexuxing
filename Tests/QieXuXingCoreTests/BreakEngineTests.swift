@@ -630,4 +630,47 @@ final class BreakEngineTests: XCTestCase {
 
         XCTAssertEqual(engine.state.activeSeconds, 3, "不足 1 秒的残差应累积，不该被吞掉")
     }
+
+    // MARK: - 运行期改配置：进度必须保留
+
+    /// 设置页改任何参数（包括选回原值）都不该把已累计的工作进度清零。
+    func testUpdateConfigPreservesWorkProgress() {
+        let engine = BreakEngine()
+        work(engine, seconds: 600)
+        XCTAssertEqual(engine.state.activeSeconds, 600)
+        XCTAssertEqual(engine.state.secondsUntilBreak, 45 * 60 - 600)
+
+        var newConfig = BreakConfig()
+        newConfig.naturalBreakSeconds = 10 * 60  // 与当前进度无关的参数
+        engine.updateConfig(newConfig)
+
+        XCTAssertEqual(engine.state.activeSeconds, 600, "改配置不得清零工作进度")
+        XCTAssertEqual(engine.state.secondsUntilBreak, 45 * 60 - 600, "倒计时不得跳回 45:00")
+    }
+
+    /// 工作中改工作区间阈值：已工作秒数保留，剩余按新阈值重算。
+    func testUpdateConfigWorkIntervalRecalculatesRemaining() {
+        let engine = BreakEngine()
+        work(engine, seconds: 600)
+        var newConfig = BreakConfig()
+        newConfig.workIntervalSeconds = 25 * 60
+        engine.updateConfig(newConfig)
+        XCTAssertEqual(engine.state.activeSeconds, 600)
+        XCTAssertEqual(engine.state.secondsUntilBreak, 25 * 60 - 600)
+    }
+
+    /// 休息中改配置：休息倒计时与当前 episode 的摩擦额度原地保留。
+    func testUpdateConfigPreservesRestingEpisode() {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        XCTAssertEqual(engine.state.phase, .resting)
+        let remaining = engine.state.restRemainingSeconds
+        let postpone = engine.state.postponeRemaining
+        var newConfig = BreakConfig()
+        newConfig.friction.postponeLimit = 6
+        engine.updateConfig(newConfig)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, remaining)
+        XCTAssertEqual(engine.state.postponeRemaining, postpone, "当前 episode 的额度不应被新配置回血")
+    }
 }
