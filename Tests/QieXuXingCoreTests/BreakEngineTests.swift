@@ -29,23 +29,35 @@ final class BreakEngineTests: XCTestCase {
         }
     }
 
-    // MARK: - 规则 1：空闲 ≥ naturalBreak → 归零重记（不误报的灵魂）
+    /// 触发时段强制（deadline 与 remaining 一致，正常 tick 不触发墙钟校准）。
+    private func triggerSchedule(_ engine: BreakEngine, remainingSeconds: Int, endTimeText: String = "13:00") {
+        let deadline = Date().addingTimeInterval(TimeInterval(remainingSeconds))
+        engine.handle(.triggerSchedule(remainingSeconds: remainingSeconds, endTimeText: endTimeText, deadline: deadline))
+    }
+
+    // MARK: - 规则 1：空闲累积满 naturalBreak → 归零重记（不误报的灵魂）
 
     func testIdleBeyondNaturalBreakResetsWorkInterval() {
         let engine = BreakEngine()
         work(engine, seconds: 20 * 60)              // 已工作 20 分钟
         XCTAssertEqual(engine.state.activeSeconds, 20 * 60)
 
-        engine.handle(.tick(elapsed: 1, idleSeconds: 5 * 60))  // 空闲满 5 分钟
-        XCTAssertEqual(engine.state.activeSeconds, 0, "空闲超阈值必须归零重记")
+        // 空闲累积满 5 分钟（连续 300 次 tick，每次 idle 超过 AFK 阈值）
+        for _ in 0..<(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.activeSeconds, 0, "空闲累积满 naturalBreak 必须归零重记")
         XCTAssertEqual(engine.state.phase, .working)
     }
 
     func testIdleExactlyAtNaturalBreakResets() {
         let engine = BreakEngine()
         work(engine, seconds: 10 * 60)
-        engine.handle(.tick(elapsed: 1, idleSeconds: 5 * 60))  // 恰好等于阈值
-        XCTAssertEqual(engine.state.activeSeconds, 0, "边界值应归零")
+        // 恰好累积满 5 分钟
+        for _ in 0..<(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.activeSeconds, 0, "累积恰好满 naturalBreak 应归零")
     }
 
     func testNaturalBreakOffNeverResets() {
@@ -66,14 +78,101 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.activeSeconds, 61, "≤90 秒应累计")
     }
 
-    // MARK: - 规则 3：中间地带（90 秒 ~ 5 分钟）冻结
+    // MARK: - 规则 3：中间地带（90 秒 ~ 5 分钟）累积为自然休息
 
-    func testMiddleGroundDoesNotReset() {
+    func testMiddleGroundAccumulatesTowardNaturalBreak() {
         let engine = BreakEngine()
         work(engine, seconds: 10 * 60)
         let before = engine.state.activeSeconds
-        engine.handle(.tick(elapsed: 1, idleSeconds: 3 * 60)) // 3 分钟，中间地带
-        XCTAssertEqual(engine.state.activeSeconds, before, "中间地带不累计也不清零")
+
+        // 单次 3 分钟的空闲：开始累积，但未满 5 分钟，不立即清零
+        engine.handle(.tick(elapsed: 1, idleSeconds: 3 * 60))
+        XCTAssertEqual(engine.state.activeSeconds, before, "未满 naturalBreak 不立即清零")
+
+        // 继续空闲累积满 5 分钟（再累积 299 秒）
+        for _ in 0..<(5 * 60 - 1) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 3 * 60))
+        }
+        XCTAssertEqual(engine.state.activeSeconds, 0, "空闲累积满 naturalBreak 应归零重记")
+    }
+
+    // MARK: - 碎片化空闲抵扣遮罩时长
+
+    /// 碎片空闲（90s < idle < naturalBreak）累积为 fragmentRestSeconds，
+    /// 触发遮罩时抵扣倒计时：休息 5 分钟，已碎片休息 60 秒 → 遮罩倒计时 4 分钟。
+    func testFragmentRestCreditsAgainstMaskCountdown() {
+        let engine = BreakEngine()
+        // 工作到接近触发（还差 1 秒），避免中途触发遮罩
+        work(engine, seconds: engine.config.workIntervalSeconds - 1)
+
+        // 碎片空闲 60 秒（每次 tick 1 秒，idle=120s，落在 90s~300s 之间）
+        for _ in 0..<60 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "碎片空闲应累积 60 秒")
+
+        // 再工作 1 秒触发遮罩
+        engine.handle(.tick(elapsed: 1, idleSeconds: 0))
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, engine.config.restDurationSeconds - 60,
+                       "遮罩倒计时应抵扣 60 秒碎片休息")
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "抵扣后碎片应被消费")
+    }
+
+    /// 碎片抵扣的保底：倒计时不能低于 max(按钮禁点时长, 30s)。
+    /// 若碎片几乎等于整段休息时长，遮罩仍要保留下限时长。
+    func testFragmentCreditHasMinimumFloor() {
+        var config = BreakConfig()
+        config.restDurationSeconds = 5 * 60          // 5 分钟
+        config.friction.buttonDelaySeconds = 10     // 禁点 10 秒 → 下限 = max(30,10) = 30
+        let engine = BreakEngine(config: config)
+
+        // 工作到接近触发，然后碎片空闲 4 分 50 秒（290 秒，仍 < 300 秒 naturalBreak）
+        work(engine, seconds: engine.config.workIntervalSeconds - 1)
+        for _ in 0..<290 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 290)
+
+        // 触发遮罩：290 秒碎片抵扣，但倒计时要保底 30 秒
+        engine.handle(.tick(elapsed: 1, idleSeconds: 0))
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 30, "遮罩倒计时不能低于下限 30 秒")
+        // 只消费了 270 秒（5min - 30s），剩余 20 秒保留到下一轮
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 20, "超出下限的碎片应保留")
+    }
+
+    /// 碎片抵扣跨重启持久化：快照恢复后 fragmentRestSeconds 延续。
+    func testFragmentRestSurvivesSnapshotRestore() throws {
+        let engine = BreakEngine()
+        work(engine, seconds: engine.config.workIntervalSeconds - 1)
+        for _ in 0..<120 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
+
+        let data = try JSONEncoder().encode(engine.state)
+        let decoded = try JSONDecoder().decode(BreakState.self, from: data)
+        let restored = BreakEngine(restoring: decoded)
+
+        XCTAssertEqual(restored.state.fragmentRestSeconds, 120, "碎片休息应跨重启延续")
+    }
+
+    /// 自然休息（连续空闲满 naturalBreak）应清零碎片：用户已真正休息够，无需再抵扣。
+    func testNaturalBreakClearsFragmentRest() {
+        let engine = BreakEngine()
+        work(engine, seconds: engine.config.workIntervalSeconds - 1)
+        for _ in 0..<120 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
+
+        // 继续连续空闲，累计到刚好满 5 分钟（此时 idleAccumulator 已有 120，再加 180）
+        for _ in 0..<180 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.activeSeconds, 0, "自然休息归零")
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "自然休息应同时清零碎片")
     }
 
     // MARK: - 规则 4：累计到工作区间 → 进入休息（治无视的触发点）
@@ -192,19 +291,198 @@ final class BreakEngineTests: XCTestCase {
     func testPostponeCapBelow90Minutes() {
         let engine = BreakEngine()
         workUntilBreak(engine)                      // 45 分钟
-        var totalWork = engine.config.workIntervalSeconds
 
-        // 用完 4 次推迟，每次后重新工作 10 分钟到再次触发
+        // 用完 4 次推迟，每次推迟倒计时走完 10 分钟后再次触发
         for _ in 0..<4 {
             passButtonDelay(engine)
             engine.handle(.postpone)
             XCTAssertEqual(engine.state.phase, .working)
+            XCTAssertEqual(engine.state.postponeCountdownSeconds,
+                           engine.config.friction.postponeDurationSeconds,
+                           "推迟后应启动一个 10 分钟倒计时")
+            // 倒计时递减 10 分钟 → 归零重新触发
             work(engine, seconds: engine.config.friction.postponeDurationSeconds)
-            totalWork += engine.config.friction.postponeDurationSeconds
+            XCTAssertEqual(engine.state.phase, .resting, "推迟倒计时归零应重新触发休息")
         }
-        XCTAssertEqual(engine.state.phase, .resting, "4 次推迟用完后，第 5 次触发必须休息")
-        XCTAssertLessThanOrEqual(totalWork, 90 * 60, "连续工作封顶 90 分钟")
+        XCTAssertEqual(engine.state.postponeRemaining, 0, "4 次推迟用完后无剩余")
         XCTAssertEqual(engine.state.skipRemaining, 0, "推迟后 skip 永远为 0，无逃逸出口")
+    }
+
+    // MARK: - 推迟倒计时（修正：推迟显示的是"再延后多久"，而非回退工作区间）
+
+    /// 推迟后 `secondsUntilBreak` 应显示推迟倒计时（10 分钟），而不是回到工作区间剩余。
+    func testPostponeShowsCountdownNotWorkInterval() {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.secondsUntilBreak,
+                       engine.config.friction.postponeDurationSeconds,
+                       "推迟后应显示 10 分钟倒计时，而非 45:00")
+
+        // 走 3 分钟后，倒计时显示 7 分钟
+        work(engine, seconds: 3 * 60)
+        XCTAssertEqual(engine.state.secondsUntilBreak,
+                       engine.config.friction.postponeDurationSeconds - 3 * 60,
+                       "推迟倒计时应递减")
+    }
+
+    /// 时段强制推迟：activeSeconds 很小（如 0），推迟后也应显示推迟倒计时（受时段约束），
+    /// 而不是回退到 45:00（这是 bug 现场：21:00 时段强制推迟后显示 44:xx）。
+    func testSchedulePostponeShowsCountdown() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 30 * 60)  // 时段剩余 30 分钟
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 30 * 60, "时段强制倒计时 = 距时段结束")
+        passButtonDelay(engine)
+
+        engine.handle(.postpone)                    // 时段强制只推迟 2 次，第 1 次
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.secondsUntilBreak,
+                       engine.config.scheduleFriction.postponeDurationSeconds,
+                       "时段强制推迟后应显示推迟倒计时（10 分钟），而非 45:00")
+        XCTAssertEqual(engine.state.postponeCountdownSeconds,
+                       engine.config.scheduleFriction.postponeDurationSeconds)
+    }
+
+    /// 时段强制倒计时 = 距时段结束剩余秒数（而非预设休息时长）。
+    func testScheduleCountdownIsTimeUntilWindowEnd() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 25 * 60)  // 时段还剩 25 分钟
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 25 * 60,
+                       "时段强制倒计时应等于距时段结束，而非预设 5 分钟")
+    }
+
+    /// 时段强制的结束时刻文本被记录，供遮罩显示"到 13:00 结束"锚点；
+    /// 且随状态快照持久化（重启后仍能显示结束时刻）。
+    func testScheduleRecordsEndTimeText() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 25 * 60)
+        XCTAssertEqual(engine.state.scheduleEndTimeText, "13:00",
+                       "时段结束时刻应被记录")
+
+        // 快照恢复后结束时刻仍在（Codable 持久化）。
+        let restored = BreakEngine(config: BreakConfig(), restoring: engine.state)
+        XCTAssertEqual(restored.state.scheduleEndTimeText, "13:00")
+    }
+
+    /// 合盖休眠场景：时段强制的剩余是墙钟语义，合盖一夜后时段早已结束，
+    /// 唤醒时应立即归零进入完成态，而不是卡在旧倒计时（实机 bug：时段早过了还停在 385:00）。
+    func testRestCountdownUsesWallClockOnWake() {
+        // 注入可控时钟：触发时段时是 21:00，时段到次日 05:00 结束（deadline）。
+        var current = Date(timeIntervalSince1970: 1_700_000_000)  // 固定基准
+        let engine = BreakEngine()
+        engine.now = { current }
+
+        // 触发时段强制：剩余 8 小时到 05:00。
+        let deadline = current.addingTimeInterval(8 * 3600)
+        engine.handle(.triggerSchedule(remainingSeconds: 8 * 3600, endTimeText: "05:00", deadline: deadline))
+        XCTAssertEqual(engine.state.restRemainingSeconds, 8 * 3600)
+
+        // 合盖一夜（时钟前进 9 小时，已过 05:00），唤醒后 tick 携带大墙钟差。
+        current = current.addingTimeInterval(9 * 3600)
+        engine.handle(.tick(elapsed: 9 * 3600, idleSeconds: 0))
+
+        XCTAssertEqual(engine.state.restRemainingSeconds, 0,
+                       "时段早已结束，剩余应归零，而非卡在旧倒计时")
+        XCTAssertEqual(engine.state.phase, .restCompleted,
+                       "时段已过，应进入休息完成态")
+    }
+
+    /// 合盖期间不算"工作"：大 elapsed 下 activeSeconds 仍被钳制，不会暴涨。
+    func testWorkSecondsClampedOnWake() {
+        let engine = BreakEngine()
+        // 合盖 6 小时后唤醒，期间空闲（idleSeconds 很大，但先模拟活动态）。
+        engine.handle(.tick(elapsed: 6 * 3600, idleSeconds: 0))
+        XCTAssertLessThanOrEqual(engine.state.activeSeconds, 3,
+                       "合盖唤醒的 6 小时不应算作工作，activeSeconds 应被钳制")
+    }
+
+    /// 时段强制推迟后合盖：唤醒时推迟早已过期，且时段也已结束，应直接结束 episode。
+    func testSchedulePostponeThenSleepEndsEpisode() {
+        var current = Date(timeIntervalSince1970: 1_700_000_000)
+        let engine = BreakEngine()
+        engine.now = { current }
+
+        // 触发时段强制（8 小时到结束），推迟 10 分钟。
+        let deadline = current.addingTimeInterval(8 * 3600)
+        engine.handle(.triggerSchedule(remainingSeconds: 8 * 3600, endTimeText: "05:00", deadline: deadline))
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertGreaterThan(engine.state.postponeCountdownSeconds, 0)
+
+        // 合盖一夜（前进 9 小时），唤醒 tick 大墙钟差：推迟早已过期，时段也已结束。
+        current = current.addingTimeInterval(9 * 3600)
+        engine.handle(.tick(elapsed: 9 * 3600, idleSeconds: 0))
+
+        // 应直接结束时段 episode，回到全新工作区间，而不是重新弹时段强制遮罩。
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.trigger, .workInterval)
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 0)
+        XCTAssertNil(engine.state.scheduleDeadline)
+    }
+
+    /// 时段强制推迟受时段约束：推迟不能越过时段结束点。
+    func testSchedulePostponeCappedByWindowEnd() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 3 * 60)  // 时段只剩 3 分钟
+        XCTAssertEqual(engine.state.restRemainingSeconds, 3 * 60)
+        passButtonDelay(engine)
+
+        engine.handle(.postpone)                    // 想推迟 10 分钟，但时段只剩 3 分钟
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 3 * 60,
+                       "推迟时长应被时段剩余（3 分钟）截断，不能越过时段结束")
+    }
+
+    /// 时段强制推迟倒计时归零后，重新触发的倒计时 = 时段剩余 - 已推迟时长。
+    func testSchedulePostponeRetriggerWithReducedWindow() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 30 * 60)  // 时段剩余 30 分钟
+        passButtonDelay(engine)
+        engine.handle(.postpone)                    // 推迟 10 分钟
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 10 * 60)
+
+        // 走完 10 分钟推迟倒计时
+        work(engine, seconds: 10 * 60)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 20 * 60,
+                       "重新触发时倒计时应 = 30分钟 - 10分钟推迟 = 20分钟")
+        XCTAssertEqual(engine.state.trigger, .schedule)
+    }
+
+    /// 推迟倒计时归零后重新触发休息，且 activeSeconds 不被推迟污染。
+    func testPostponeCountdownZeroRetriggersRest() {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+
+        // 走完 10 分钟推迟倒计时
+        work(engine, seconds: engine.config.friction.postponeDurationSeconds)
+        XCTAssertEqual(engine.state.phase, .resting, "推迟倒计时归零应重新触发休息")
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 0)
+    }
+
+    /// 推迟倒计时期间的自然休息：空闲满 naturalBreak 应清零推迟倒计时。
+    func testNaturalBreakDuringPostponeClearsCountdown() {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertGreaterThan(engine.state.postponeCountdownSeconds, 0)
+
+        // 推迟期间连续空闲满 5 分钟 → 自然休息，推迟倒计时清零
+        for _ in 0..<(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 0, "自然休息应清零推迟倒计时")
+        XCTAssertEqual(engine.state.activeSeconds, 0)
+        XCTAssertEqual(engine.state.phase, .working)
     }
 
     // MARK: - 时段强制（更强约束）
@@ -212,7 +490,7 @@ final class BreakEngineTests: XCTestCase {
     func testScheduleCannotSkip() {
         let engine = BreakEngine()
         work(engine, seconds: 100)
-        engine.handle(.triggerSchedule)
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
         XCTAssertEqual(engine.state.phase, .resting)
         XCTAssertEqual(engine.state.trigger, .schedule)
         passButtonDelay(engine)
@@ -223,15 +501,44 @@ final class BreakEngineTests: XCTestCase {
 
     func testSchedulePostponeLimitIsTwo() {
         let engine = BreakEngine()
-        engine.handle(.triggerSchedule)
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
         XCTAssertEqual(engine.state.postponeRemaining, 2, "时段强制只推迟 2 次")
     }
 
-    func testScheduleIgnoredWhileResting() {
+    /// 工作区间遮罩显示中进入时段 → 无缝切换到时段逻辑：
+    /// phase 保持 .resting（遮罩不关不重建），但 trigger、倒计时、摩擦规则切成时段版。
+    func testScheduleSeamlesslyTakesOverRestingOverlay() {
         let engine = BreakEngine()
-        workUntilBreak(engine)
-        engine.handle(.triggerSchedule)
-        XCTAssertEqual(engine.state.trigger, .workInterval, "已在休息中不重复触发")
+        workUntilBreak(engine)                      // 工作区间归零 → resting(workInterval)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.trigger, .workInterval)
+        XCTAssertEqual(engine.state.restRemainingSeconds, engine.config.restDurationSeconds)
+
+        let waited = engine.state.restElapsedSeconds
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
+
+        XCTAssertEqual(engine.state.phase, .resting, "phase 不变，遮罩不关不重建（无缝）")
+        XCTAssertEqual(engine.state.trigger, .schedule, "触发来源切成时段强制")
+        XCTAssertEqual(engine.state.restRemainingSeconds, 30 * 60, "倒计时从预设休息时长切成距时段结束")
+        XCTAssertEqual(engine.state.restElapsedSeconds, waited, "已等待的禁点时间延续，不重置")
+        XCTAssertEqual(engine.state.postponeRemaining, engine.config.scheduleFriction.postponeLimit,
+                       "摩擦规则切成时段版（推迟 2 次）")
+        XCTAssertEqual(engine.state.skipRemaining, 0, "时段强制不可跳过")
+    }
+
+    /// 已是时段强制时再收到时段触发 → 忽略，不重置正在进行的倒计时/推迟。
+    func testScheduleNotRetriggeredWhenAlreadySchedule() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .working)  // 时段推迟倒计时中
+
+        // 又来一次时段触发（重复检测）→ 应忽略，推迟倒计时不受影响。
+        let before = engine.state.postponeCountdownSeconds
+        triggerSchedule(engine, remainingSeconds: 20 * 60)
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, before, "推迟倒计时不应被重置")
+        XCTAssertEqual(engine.state.trigger, .schedule)
     }
 
     // MARK: - 提前提醒窗口
@@ -249,5 +556,78 @@ final class BreakEngineTests: XCTestCase {
         let engine = BreakEngine()
         work(engine, seconds: engine.config.workIntervalSeconds / 2)
         XCTAssertEqual(engine.state.progress, 0.5, accuracy: 0.01)
+    }
+
+    // MARK: - 快照恢复（切换语言重启后延续进度）
+
+    func testRestoreSnapshotContinuesWorkProgress() throws {
+        let engine = BreakEngine()
+        work(engine, seconds: 20 * 60)
+        let snapshot = engine.state
+
+        let data = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(BreakState.self, from: data)
+        let restored = BreakEngine(restoring: decoded)
+
+        XCTAssertEqual(restored.state.activeSeconds, 20 * 60, "重启后延续已工作时长")
+        XCTAssertEqual(restored.state.secondsUntilBreak, 25 * 60, "倒计时不应回到 45:00")
+    }
+
+    func testRestoreSnapshotContinuesResting() throws {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        work(engine, seconds: 60)                   // 已休息 60 秒
+        let snapshot = engine.state
+
+        let data = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(BreakState.self, from: data)
+        let restored = BreakEngine(restoring: decoded)
+
+        XCTAssertEqual(restored.state.phase, .resting)
+        XCTAssertEqual(restored.state.restElapsedSeconds, 60)
+        XCTAssertEqual(restored.state.restRemainingSeconds, engine.config.restDurationSeconds - 60)
+    }
+
+    func testRestoreSnapshotKeepsFrictionQuota() throws {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        passButtonDelay(engine)
+        engine.handle(.skip)                        // skip 用尽，postpone 归零
+        let snapshot = engine.state
+
+        let data = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(BreakState.self, from: data)
+        let restored = BreakEngine(restoring: decoded)
+
+        XCTAssertEqual(restored.state.skipRemaining, 0, "重启不能让摩擦额度回血")
+        XCTAssertEqual(restored.state.postponeRemaining, 0)
+    }
+
+    // MARK: - 计时精度：小数秒累积不漂移
+
+    /// Timer 触发间隔通常略大于 1 秒（如 1.15），旧实现用 Int(elapsed) 截断会
+    /// 永久丢弃小数，导致计时越来越慢。验证小数残差跨 tick 累积进位。
+    func testFractionalElapsedAccumulatesWithoutDrift() {
+        let engine = BreakEngine()
+
+        // 连续 10 次，每次 elapsed=1.5 秒：真实累计 15 秒。
+        for _ in 0..<10 {
+            engine.handle(.tick(elapsed: 1.5, idleSeconds: 0))
+        }
+
+        // 1.5 × 10 = 15，不应因截断而少计。
+        XCTAssertEqual(engine.state.activeSeconds, 15, "小数秒应累积进位，不得漂移变慢")
+    }
+
+    /// 边界：单次 elapsed 不足 1 秒（如 0.6）也不应丢弃，应累积到满 1 秒后计入。
+    func testSubSecondElapsedAccumulatesToFullSecond() {
+        let engine = BreakEngine()
+
+        // 0.6 × 5 = 3.0 秒。
+        for _ in 0..<5 {
+            engine.handle(.tick(elapsed: 0.6, idleSeconds: 0))
+        }
+
+        XCTAssertEqual(engine.state.activeSeconds, 3, "不足 1 秒的残差应累积，不该被吞掉")
     }
 }

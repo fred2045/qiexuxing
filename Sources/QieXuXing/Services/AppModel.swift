@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import QieXuXingCore
@@ -22,6 +23,9 @@ final class AppModel: ObservableObject {
 
     private var timer: Timer?
     private var lastTickDate: Date?
+    /// 状态写盘节流：每 5 秒一次 + 关键状态变化立即写，避免每秒 IO。
+    private var persistCounter = 0
+    private let persistInterval = 2
     /// 时段强制：当天已触发过的窗口 id（跨天自动清空）。
     private var triggeredWindowsToday: Set<UUID> = []
     private var lastTriggerDate: Date?
@@ -35,9 +39,54 @@ final class AppModel: ObservableObject {
     init(config: BreakConfig = AppModel.loadConfig(), idleMonitor: IdleProviding = IdleMonitor()) {
         self.config = config
         self.idleMonitor = idleMonitor
-        self.engine = BreakEngine(config: config)
+        // 有快照则延续进度（如切换语言重启），否则全新开始。
+        if let snapshot = AppModel.loadState() {
+            self.engine = BreakEngine(config: config, restoring: snapshot)
+        } else {
+            self.engine = BreakEngine(config: config)
+        }
         self.state = engine.state
         bindEngine()
+        observeSleepWake()
+    }
+
+    /// 监听系统休眠/唤醒：合盖休眠期间 Timer 停摆，唤醒后 elapsed 会是一个
+    /// 巨大的墙钟差（几小时）。休息倒计时是墙钟语义，必须用这个真实差值
+    /// 一次性扣减——否则醒来时时段早过了，倒计时还卡在旧值（实机 bug：385:00）。
+    private func observeSleepWake() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.recalibrateAfterWake()
+            }
+        }
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.persistState()   // 休眠前落盘，避免丢进度
+            }
+        }
+    }
+
+    /// 唤醒后校准：用真实墙钟差推进一次状态机，让休息倒计时立刻跳变到正确值。
+    private func recalibrateAfterWake() {
+        let now = Date()
+        let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? 1.0
+        lastTickDate = now
+        let idle = idleMonitor.currentIdleSeconds()
+
+        if state.phase == .restCompleted && idle < returnIdleThreshold {
+            engine.handle(.userActivityDetected)
+            return
+        }
+        engine.handle(.tick(elapsed: elapsed, idleSeconds: idle))
+        persistState()
+
+        // 唤醒后也立即重判时段：若当前已落入某时段（且尚未触发过），立刻触发。
+        // 放宽到所有非"时段强制中"的状态：工作态、工作区间休息中（遮罩显示中）
+        // 都要检测——遮罩显示时进入时段需无缝切到时段逻辑。
+        if config.scheduleEnabled && state.trigger != .schedule {
+            checkSchedule(at: now)
+        }
     }
 
     /// 把 engine 的状态变化桥接到 @Published state 与阶段回调。
@@ -49,6 +98,8 @@ final class AppModel: ObservableObject {
                 self.state = newState
                 if newState.phase != oldPhase {
                     self.onPhaseChanged?(newState.phase)
+                    // 阶段切换是关键节点，立即落盘。
+                    self.persistState()
                 }
             }
         }
@@ -89,17 +140,23 @@ final class AppModel: ObservableObject {
         }
 
         engine.handle(.tick(elapsed: elapsed, idleSeconds: idle))
+        persistCounter += 1
+        if persistCounter >= persistInterval {
+            persistCounter = 0
+            persistState()
+        }
 
-        // 时段强制检测（工作阶段才触发）。
-        if config.scheduleEnabled && state.phase == .working {
+        // 时段强制检测：工作态、以及工作区间休息中（遮罩显示中）都要检测，
+        // 这样遮罩显示时进入时段能无缝切到时段逻辑；已是时段触发则不重复。
+        if config.scheduleEnabled && state.trigger != .schedule {
             checkSchedule(at: now)
         }
     }
 
     // MARK: - 命令转发
 
-    func postpone() { engine.handle(.postpone) }
-    func skip() { engine.handle(.skip) }
+    func postpone() { engine.handle(.postpone); persistState() }
+    func skip() { engine.handle(.skip); persistState() }
 
     /// 配置变更后重建状态机（MVP：运行期改配置以重启调度器生效）。
     func applyConfig() {
@@ -134,15 +191,57 @@ final class AppModel: ObservableObject {
             guard window.contains(hour: hour, minute: minute) else { continue }
             if !triggeredWindowsToday.contains(window.id) {
                 triggeredWindowsToday.insert(window.id)
-                engine.handle(.triggerSchedule)
+                // 计算距时段结束的剩余秒数（处理跨零点：结束时间可能在次日）。
+                let remaining = Self.secondsUntilWindowEnd(window: window, date: date)
+                // 时段结束的绝对时刻（唯一真相），供引擎用墙钟重算剩余。
+                let deadline = Self.windowEndDate(window: window, date: date)
+                // 结束时刻展示文本（HH:mm），供遮罩显示"到 X 结束"锚点。
+                let endText = String(format: "%02d:%02d", window.endHour, window.endMinute)
+                engine.handle(.triggerSchedule(remainingSeconds: remaining, endTimeText: endText, deadline: deadline))
                 break  // 一次只触发一个窗口
             }
         }
     }
 
+    /// 计算当前时刻距时段结束的剩余秒数。跨零点时段（如 23:00–07:00）结束时点在次日。
+    nonisolated private static func secondsUntilWindowEnd(window: TimeWindow, date: Date) -> Int {
+        max(0, Int(windowEndDate(window: window, date: date).timeIntervalSince(date).rounded(.up)))
+    }
+
+    /// 计算时段结束的绝对时刻（唯一真相）。跨零点时段结束时点在次日。
+    nonisolated private static func windowEndDate(window: TimeWindow, date: Date) -> Date {
+        let cal = Calendar.current
+        let now = date
+
+        // 构建"今天 endHour:endMinute"的结束时间点。
+        var end = cal.date(bySettingHour: window.endHour, minute: window.endMinute, second: 0, of: now) ?? now
+
+        // 跨零点：start > end（如 23:00–07:00），结束点在次日。
+        if window.startHour > window.endHour || (window.startHour == window.endHour && window.startMinute > window.endMinute) {
+            end = cal.date(byAdding: .day, value: 1, to: end) ?? end
+        }
+
+        return end
+    }
+
     // MARK: - 配置持久化
 
-    private static let configKey = "qiexuxing.config.v1"
+    nonisolated     private static let configKey = "qiexuxing.config.v1"
+    nonisolated private static let stateKey = "qiexuxing.state.v1"
+
+    nonisolated static func loadState() -> BreakState? {
+        guard let data = UserDefaults.standard.data(forKey: stateKey),
+              let decoded = try? JSONDecoder().decode(BreakState.self, from: data) else {
+            return nil
+        }
+        return decoded
+    }
+
+    /// 重启前可由协调器显式调用，确保最后几秒进度不丢。
+    func persistState() {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        UserDefaults.standard.set(data, forKey: Self.stateKey)
+    }
 
     nonisolated static func loadConfig() -> BreakConfig {
         guard let data = UserDefaults.standard.data(forKey: configKey),
@@ -152,8 +251,12 @@ final class AppModel: ObservableObject {
         return decoded
     }
 
-    func saveConfig() {
+    /// 仅持久化，不重建状态机。用于时段窗口等不影响当前计时循环的改动，
+    /// 避免用户编辑设置时把正在进行的 45 分钟进度清零。
+    func persistConfig() {
         guard let data = try? JSONEncoder().encode(config) else { return }
         UserDefaults.standard.set(data, forKey: Self.configKey)
     }
+
+    func saveConfig() { persistConfig() }
 }

@@ -5,20 +5,20 @@ import Foundation
 /// - working：累计真实活动时长，检测 AFK（自然休息清零）。
 /// - resting：遮罩已弹出，休息倒计时中；不检测任何键鼠输入，倒计时确定性走完。
 /// - restCompleted：倒计时归零，显示"已休息 X 分 Y 秒"，等待键鼠活动才回到 working。
-public enum BreakPhase: Equatable, Sendable {
+public enum BreakPhase: Equatable, Sendable, Codable {
     case working
     case resting
     case restCompleted
 }
 
 /// 当前休息的触发来源。连续工作触发与时段强制触发使用不同的摩擦规则。
-public enum BreakTrigger: Equatable, Sendable {
+public enum BreakTrigger: Equatable, Sendable, Codable {
     case workInterval   // 累计活动到工作区间阈值
     case schedule       // 时段强制（午休/夜间）
 }
 
 /// 状态机对外暴露的完整状态。UI 只读它，不直接修改。
-public struct BreakState: Equatable, Sendable {
+public struct BreakState: Equatable, Sendable, Codable {
     public var phase: BreakPhase = .working
     public var trigger: BreakTrigger = .workInterval
 
@@ -41,11 +41,45 @@ public struct BreakState: Equatable, Sendable {
     /// 禁点期是否已结束（遮罩弹出后按钮是否可点）。
     public var buttonsEnabled: Bool = false
 
+    /// 碎片化空闲累积的"已休息"秒数（90s < 空闲 < naturalBreak 时累积）。
+    /// 触发遮罩时用它抵扣休息倒计时，并保底一个下限（见 BreakConfig.minimumRestSeconds）。
+    /// 跨重启持久化：真实发生过的休息不应因重启丢失。
+    public var fragmentRestSeconds: Int = 0
+
+    /// 推迟倒计时（秒）：用户点"推迟"后，从 postponeDurationSeconds 递减到 0 再重新触发休息。
+    /// working 阶段有意义；> 0 时 `secondsUntilBreak` 优先返回它，而非工作区间剩余。
+    public var postponeCountdownSeconds: Int = 0
+
+    /// 时段强制的"距时段结束"剩余秒数（schedule 触发时有意义）。
+    /// 时段强制的遮罩倒计时用它，而非预设休息时长——语义是"这个时段还剩多久"。
+    /// 注意：这是"剩余"的缓存值，运行时以 `scheduleDeadline` 绝对时刻重算为准，
+    /// 以避免合盖/睡眠导致 Timer 停摆后递减计数器卡死。
+    public var scheduleRemainingSeconds: Int = 0
+
+    /// 时段强制的结束时刻展示文本（如 "13:00"），schedule 触发时由 App 层写入。
+    /// 递减的剩余秒数无法反推结束时刻，故单独持久化，供遮罩显示"到 13:00 结束"。
+    public var scheduleEndTimeText: String = ""
+
+    /// 时段强制的绝对结束时刻（唯一真相）。合盖/睡眠/重启后，用它实时推算
+    /// "时段是否已过"，而不是依赖递减计数器。
+    public var scheduleDeadline: Date?
+
+    /// 推迟的绝对结束时刻（schedule 触发时推迟才有意义）。合盖后醒来，
+    /// 用它判断"推迟是否已过期"，从而正确重新触发或结束时段强制 episode。
+    public var postponeDeadline: Date?
+
+    /// 本次推迟实际延后的秒数（推迟时记录，重新触发时段强制时用它扣减时段剩余）。
+    public var postponedSeconds: Int = 0
+
     public init() {}
 
     /// 距下次休息还有多少秒（working 时有意义）。
+    /// 推迟倒计时优先：推迟后显示的是"还剩多久再弹"，而不是工作区间剩余。
     public var secondsUntilBreak: Int {
-        max(0, workIntervalSeconds - activeSeconds)
+        if postponeCountdownSeconds > 0 {
+            return postponeCountdownSeconds
+        }
+        return max(0, workIntervalSeconds - activeSeconds)
     }
 
     /// 是否进入"即将休息"的提前提醒窗口。

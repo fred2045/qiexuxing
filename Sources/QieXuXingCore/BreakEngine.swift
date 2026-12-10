@@ -19,6 +19,26 @@ public final class BreakEngine {
     /// 状态变化回调（每次 handle 后触发），供 App 层桥接到 UI 观察。
     public var onStateChange: ((BreakState) -> Void)?
 
+    /// 当前时间源（可注入，便于单测）。默认真实时钟。
+    /// 时段/推迟的"剩余"是墙钟语义，必须用绝对时间重算，而非依赖 Timer 连续 tick——
+    /// 否则合盖/睡眠导致 Timer 停摆后，递减计数器会卡死（实机 bug）。
+    public var now: () -> Date = { Date() }
+
+    /// 小数秒累积器：Timer 的触发间隔通常略大于 1 秒（如 1.02、1.15），
+    /// 若每次用 `Int(elapsed)` 截断会永久丢弃小数部分，导致计时越来越慢。
+    /// 这里把小数残差攒起来，跨 tick 进位，保证长期不漂移。
+    /// 私有、不持久化、不进 state：它只是"秒级取整的精度补偿"，重启后从 0 重新累积无害。
+    /// 这是"墙钟"累积器（休息/推迟倒计时用，不钳制，合盖休眠后真实扣减）。
+    private var fractionalAccumulator: TimeInterval = 0
+
+    /// "工作"累积器：activeSeconds 专用（钳制后的小数残差）。
+    private var workFractionalAccumulator: TimeInterval = 0
+
+    /// 连续空闲累积器：空闲超过 afkThreshold 后开始累积，连续累积满 naturalBreak
+    /// 即判定"自然休息、清零重记"（原规则，保留）。空闲回到活动（≤ afkThreshold）时清零。
+    /// 私有、不持久化——它衡量的是"连续"空闲，重启即中断，无需持久。
+    private var idleAccumulator: TimeInterval = 0
+
     public init(config: BreakConfig = BreakConfig()) {
         self.config = config
         var state = BreakState()
@@ -27,6 +47,54 @@ public final class BreakEngine {
         state.postponeRemaining = config.friction.postponeLimit
         state.skipRemaining = config.friction.skipLimit
         self.state = state
+    }
+
+    /// 从持久化快照恢复。用于 App 重启（如切换语言）后延续当前进度，
+    /// 避免又从 45:00 重新计时。配置以新注入的 config 为准，
+    /// 但工作/休息进度、触发来源与摩擦额度沿用快照。
+    public init(config: BreakConfig = BreakConfig(), restoring snapshot: BreakState) {
+        self.config = config
+        var restored = snapshot
+        // 阈值以当前配置为准（用户可能在设置里改过），进度字段沿用快照。
+        restored.workIntervalSeconds = config.workIntervalSeconds
+        restored.warningLeadSeconds = config.warningLeadSeconds
+        self.state = restored
+        // 快照可能是在合盖/睡眠前写的，恢复时这些"剩余"早已过期。
+        // 用绝对 deadline 校正：时段已过则结束 episode，推迟已过则重算归零。
+        reconcileAfterRestore()
+    }
+
+    /// 恢复快照后，用绝对墙钟校正时段/推迟的剩余，消除合盖/睡眠/重启带来的失真。
+    private func reconcileAfterRestore() {
+        let current = now()
+
+        // 兼容旧快照：旧版本没有 scheduleDeadline 字段，恢复后为 nil。
+        // 而这些旧快照正是"卡住"的 bug 现场（无绝对时刻可校验）。最稳妥的做法是
+        // 直接把这个 schedule episode 作废——若当前确实在某时段内，App 层重启后
+        // triggeredWindowsToday 为空，会立即重新触发，不会丢失时段强制。
+        if state.trigger == .schedule, state.scheduleDeadline == nil {
+            resetWorkInterval()
+            return
+        }
+
+        // 时段强制 episode：若时段已结束，整个 episode 作废，回到全新工作区间。
+        if state.trigger == .schedule, let deadline = state.scheduleDeadline, current >= deadline {
+            resetWorkInterval()
+            return
+        }
+
+        // 推迟倒计时已过期（schedule 推迟期间合盖）：重算剩余，让下次 tick 归零并正确收尾。
+        if state.trigger == .schedule, let postponeDeadline = state.postponeDeadline {
+            state.postponeCountdownSeconds = Self.secondsUntil(postponeDeadline, now: current)
+        }
+
+        // 休息中且时段强制：重算剩余，避免恢复一个过期的倒计时。
+        if state.phase == .resting, state.trigger == .schedule, let deadline = state.scheduleDeadline {
+            state.restRemainingSeconds = Self.secondsUntil(deadline, now: current)
+            if state.restRemainingSeconds == 0 {
+                state.phase = .restCompleted
+            }
+        }
     }
 
     /// 唯一的写入口。
@@ -40,8 +108,8 @@ public final class BreakEngine {
             skip()
         case .userActivityDetected:
             userActivityDetected()
-        case .triggerSchedule:
-            triggerSchedule()
+        case .triggerSchedule(let remainingSeconds, let endTimeText, let deadline):
+            triggerSchedule(remainingSeconds: remainingSeconds, endTimeText: endTimeText, deadline: deadline)
         }
         onStateChange?(state)
     }
@@ -49,18 +117,35 @@ public final class BreakEngine {
     // MARK: - 心跳
 
     private func tick(elapsed: TimeInterval, idleSeconds: TimeInterval) {
-        // 防御：异常 elapsed（如系统休眠唤醒后的大跳变）钳制上限，避免工作时长暴涨。
-        // 单测喂正常值不受影响；真实 tick 每秒一次，1 秒的 3 倍留足抖动余量。
-        let delta = min(max(Int(elapsed), 0), 3)
+        // 两种时间语义必须分开：
+        // - wallDelta（真实墙钟秒数，不钳制）：用于休息倒计时、推迟倒计时。
+        //   它们是"墙钟语义"——时段结束/推迟期到了就是到了，合盖休眠后醒来
+        //   应该一次性扣掉真实流逝的时间，否则倒计时会卡住（实机 bug：合盖一夜
+        //   醒来时段早过了，倒计时还停在 385:00）。
+        // - workDelta（钳制后）：仅用于"工作时长累计"（activeSeconds）。
+        //   合盖休眠不该算"工作"，故钳制上限，避免醒来工作时长暴涨。
+        let raw = max(elapsed, 0)
+        let wallDelta = Self.accumulate(&fractionalAccumulator, raw: raw)
+
+        let clamped = min(raw, 3)
+        let workDelta = Self.accumulate(&workFractionalAccumulator, raw: clamped)
 
         switch state.phase {
         case .working:
-            tickWorking(delta: delta, idleSeconds: idleSeconds)
+            tickWorking(wallDelta: wallDelta, workDelta: workDelta, idleSeconds: idleSeconds)
 
         case .resting:
             // 休息倒计时确定性走完，完全不看 idleSeconds。
-            state.restRemainingSeconds = max(0, state.restRemainingSeconds - delta)
-            state.restElapsedSeconds += delta
+            if state.trigger == .schedule, let deadline = state.scheduleDeadline,
+               wallDelta > Self.wallClockJumpThreshold {
+                // 时段强制 + 时间大跳变（合盖/睡眠唤醒）：用绝对 deadline 重算剩余，
+                // 递减计数器在 Timer 停摆期间会卡死（实机 bug：385:00）。
+                state.restRemainingSeconds = Self.secondsUntil(deadline, now: now())
+            } else {
+                // 正常 tick：用真实墙钟 delta 递减（workInterval 或未跳变的 schedule）。
+                state.restRemainingSeconds = max(0, state.restRemainingSeconds - wallDelta)
+            }
+            state.restElapsedSeconds += wallDelta
             if !state.buttonsEnabled,
                state.restElapsedSeconds >= config.friction(for: state.trigger).buttonDelaySeconds {
                 state.buttonsEnabled = true
@@ -71,31 +156,121 @@ public final class BreakEngine {
 
         case .restCompleted:
             // 超时继续累计，等待 userActivityDetected。
-            state.restElapsedSeconds += delta
+            state.restElapsedSeconds += wallDelta
         }
     }
 
-    /// 工作阶段：AFK 判定与活动累计。
-    private func tickWorking(delta: Int, idleSeconds: TimeInterval) {
-        let naturalBreak = config.naturalBreakSeconds
+    /// 秒级精度补偿：把小数残差攒起来，跨 tick 进位，避免 Int 截断导致的长期漂移。
+    /// 加 epsilon 抵消二进制浮点误差。返回本次应累加的整数秒数。
+    private static func accumulate(_ acc: inout TimeInterval, raw: TimeInterval) -> Int {
+        let total = raw + acc
+        let delta = Int((total + 1e-9).rounded(.down))
+        acc = max(0, total - Double(delta))
+        return delta
+    }
 
-        // 规则 1：空闲超过自然休息阈值 → 已休息，归零重记 + 撤回待处理提醒。
-        if naturalBreak > 0, idleSeconds >= TimeInterval(naturalBreak) {
-            resetWorkInterval()
+    /// 距某绝对时刻还有多少秒（向上取整，已过则返回 0）。墙钟语义的唯一真相。
+    private static func secondsUntil(_ deadline: Date, now: Date) -> Int {
+        max(0, Int(deadline.timeIntervalSince(now).rounded(.up)))
+    }
+
+    /// 判定"时间大跳变"（合盖/睡眠唤醒）的阈值：正常 tick 约 1 秒，
+    /// 超过此值说明 Timer 停摆过，需要用绝对 deadline 重算剩余。
+    private static let wallClockJumpThreshold = 5
+
+    /// 工作阶段：AFK 判定与活动累计。
+    /// - Parameter wallDelta: 真实墙钟秒数，用于推迟倒计时（墙钟语义，合盖后醒来该走完）。
+    /// - Parameter workDelta: 钳制后的秒数，用于工作时长/空闲/碎片累积（合盖不算工作）。
+    private func tickWorking(wallDelta: Int, workDelta: Int, idleSeconds: TimeInterval) {
+        // 推迟倒计时优先：推迟后从 postponeDuration 递减，归零即重新触发休息。
+        // 这段期间空闲检测照常（自然休息/碎片累积都仍生效）。
+        if state.postponeCountdownSeconds > 0 || state.postponeDeadline != nil {
+            // schedule + 时间大跳变（合盖唤醒）：用 postponeDeadline 绝对重算，
+            // 否则正常 tick 用墙钟 delta 递减。
+            if state.trigger == .schedule, let deadline = state.postponeDeadline,
+               wallDelta > Self.wallClockJumpThreshold {
+                state.postponeCountdownSeconds = Self.secondsUntil(deadline, now: now())
+            } else {
+                state.postponeCountdownSeconds = max(0, state.postponeCountdownSeconds - wallDelta)
+            }
+
+            if state.postponeCountdownSeconds == 0 {
+                // 推迟结束，重新触发原类型的休息。
+                if state.trigger == .schedule {
+                    // 时段强制：若时段本身也已结束（deadline 已过），则这段 episode
+                    // 直接结束（用户睡过了时段，无需再弹），回到全新工作区间。
+                    if let deadline = state.scheduleDeadline, now() >= deadline {
+                        state.postponeDeadline = nil
+                        resetWorkInterval()
+                        return
+                    }
+                    // 时段未结束：扣掉已推迟的时长，重新触发时段休息。
+                    state.scheduleRemainingSeconds = max(0, state.scheduleRemainingSeconds - state.postponedSeconds)
+                }
+                state.postponeDeadline = nil
+                enterResting(trigger: state.trigger)
+                return
+            }
+            // 推迟倒计时期间不累计 activeSeconds，但空闲检测（自然休息/碎片）继续。
+            tickIdle(workDelta: workDelta, idleSeconds: idleSeconds)
             return
         }
 
-        // 规则 2：空闲 ≤ AFK 阈值 → 算真实活动，累计。
-        if idleSeconds <= TimeInterval(config.afkThresholdSeconds) {
-            state.activeSeconds += delta
+        let naturalBreak = config.naturalBreakSeconds
+        let afkThreshold = TimeInterval(config.afkThresholdSeconds)
+
+        // 空闲超过 AFK 阈值 → 进入"空闲"态，开始累积。
+        if idleSeconds > afkThreshold {
+            idleAccumulator += TimeInterval(workDelta)
+
+            // 规则 1：连续空闲满 naturalBreak → 自然休息，归零重记（不弹遮罩）。
+            // 碎片也一并清零——用户已经真正休息够了。
+            if naturalBreak > 0, idleAccumulator >= TimeInterval(naturalBreak) {
+                resetWorkInterval()
+                idleAccumulator = 0
+                return
+            }
+
+            // 规则 2：碎片化空闲（90s < 空闲 < naturalBreak）→ 累积为"已休息碎片"，
+            // 用于抵扣下次遮罩倒计时。跨 tick 持续累积，不因短暂回到活动而立即清零
+            // （回到活动时走下面的分支重置 idleAccumulator，但 fragmentRestSeconds 保留）。
+            if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
+                state.fragmentRestSeconds += workDelta
+            }
+            return
+        }
+
+        // 空闲回到活动（≤ AFK 阈值）：连续空闲累积清零，正常累计工作。
+        idleAccumulator = 0
+
+        // 规则 3：空闲 ≤ AFK 阈值 → 算真实活动，累计。
+        if idleSeconds <= afkThreshold {
+            state.activeSeconds += workDelta
             if state.activeSeconds >= state.workIntervalSeconds {
                 enterResting(trigger: .workInterval)
             }
             return
         }
+    }
 
-        // 规则 3：中间地带（90 秒 ~ naturalBreak）→ 短停顿，不累计、不清零。
-        // 保持现状，等后续输入确认（Kıpır 的"事后确认"语义）。
+    /// 推迟倒计时期间的空闲检测：只处理自然休息清零与碎片累积，不累计工作时长。
+    private func tickIdle(workDelta: Int, idleSeconds: TimeInterval) {
+        let naturalBreak = config.naturalBreakSeconds
+        let afkThreshold = TimeInterval(config.afkThresholdSeconds)
+
+        if idleSeconds > afkThreshold {
+            idleAccumulator += TimeInterval(workDelta)
+            if naturalBreak > 0, idleAccumulator >= TimeInterval(naturalBreak) {
+                resetWorkInterval()          // 自然休息：清零一切，含推迟倒计时
+                idleAccumulator = 0
+                return
+            }
+            if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
+                state.fragmentRestSeconds += workDelta
+            }
+        } else {
+            idleAccumulator = 0
+        }
     }
 
     // MARK: - 状态转移
@@ -103,22 +278,45 @@ public final class BreakEngine {
     private func enterResting(trigger: BreakTrigger) {
         state.phase = .resting
         state.trigger = trigger
-        state.restRemainingSeconds = config.restDurationSeconds
         state.restElapsedSeconds = 0
         state.buttonsEnabled = false
+        // 进入休息即结束任何未走完的推迟倒计时（时段强制可能在推迟期间触发）。
+        state.postponeCountdownSeconds = 0
+
+        if trigger == .schedule {
+            // 时段强制：倒计时 = 距时段结束剩余秒数（语义是"这个时段还剩多久"）。
+            // 用逻辑值 scheduleRemainingSeconds（推迟时会扣减），deadline 仅作为
+            // "时间大跳变/快照恢复"的校准锚，不在每次重触发时都重算——
+            // 否则测试（及任何 elapsed 与真实时钟不同步的场景）会与逻辑值冲突。
+            // 不使用碎片抵扣——时段强制是"到点休息"，不是"工作了多久该歇"。
+            state.restRemainingSeconds = max(0, state.scheduleRemainingSeconds)
+
+            // 时段强制使用自己独立的摩擦计数（skip=0 无跳过, postpone=2）。
+            state.postponeRemaining = config.scheduleFriction.postponeLimit
+            state.skipRemaining = config.scheduleFriction.skipLimit
+            return
+        }
+
+        // 工作区间触发：遮罩倒计时 = 预设休息时长 - 已累积的碎片空闲，但保底下限：
+        // 不能低于 max(按钮禁点时长, 30s)，否则按钮还没解禁遮罩就结束了。
+        // 抵扣掉的碎片被消费，剩余部分（若有）保留到下一轮继续抵扣。
+        let full = config.restDurationSeconds
+        let minimum = config.minimumRestSeconds
+        let credited = min(state.fragmentRestSeconds, max(0, full - minimum))
+        state.restRemainingSeconds = full - credited
+        state.fragmentRestSeconds -= credited
+
         // 关键：workInterval 触发时保留当前 episode 的计数——跳过/推迟是在一个
         // "连续工作 episode"内累计消耗的，不因再次触发而回血，否则用户可无限跳过/推迟，
         // 破坏"连续工作封顶 90 分钟"的硬约束。只有 episode 真正结束（休息完成 / AFK
         // 自然休息）才由 resetWorkInterval 重置。
-        // 时段强制是独立事件，使用自己独立的计数（skip=0, postpone=2）。
-        if trigger == .schedule {
-            state.postponeRemaining = config.scheduleFriction.postponeLimit
-            state.skipRemaining = config.scheduleFriction.skipLimit
-        }
     }
 
-    /// 推迟：回到工作阶段，activeSeconds 回退一个推迟时长，使再工作 N 分钟后重新触发。
-    /// 互斥：推迟后跳过按钮消失（skipRemaining = 0）。
+    /// 推迟：回到工作阶段，启动一个"推迟倒计时"，从 postponeDurationSeconds
+    /// 递减到 0 后重新触发休息。互斥：推迟后跳过按钮消失（skipRemaining = 0）。
+    ///
+    /// 时段强制（schedule）推迟受时段约束：推迟时长 = min(推迟时长, 距时段结束剩余)，
+    /// 不能把休息推迟到时段结束之后——时段结束前必须休息。
     private func postpone() {
         guard state.phase == .resting,
               state.buttonsEnabled,
@@ -127,7 +325,19 @@ public final class BreakEngine {
         let friction = config.friction(for: state.trigger)
         state.postponeRemaining -= 1
         state.skipRemaining = 0                    // 互斥
-        state.activeSeconds = max(0, state.activeSeconds - friction.postponeDurationSeconds)
+
+        // 时段强制：推迟不能越过时段结束点。
+        let requested = friction.postponeDurationSeconds
+        let actual = (state.trigger == .schedule)
+            ? min(requested, max(0, state.scheduleRemainingSeconds))
+            : requested
+
+        state.postponedSeconds = actual
+        state.postponeCountdownSeconds = actual
+        // 记录推迟的绝对结束时刻（schedule 才有意义），合盖/睡眠后用它判断是否已过期。
+        state.postponeDeadline = (state.trigger == .schedule)
+            ? now().addingTimeInterval(TimeInterval(actual))
+            : nil
         state.phase = .working
     }
 
@@ -152,16 +362,62 @@ public final class BreakEngine {
     }
 
     /// 时段强制触发（午休/夜间到点）。
-    private func triggerSchedule() {
-        // 已在休息中则不重复触发。
-        guard state.phase == .working else { return }
-        enterResting(trigger: .schedule)
+    /// - Parameters:
+    ///   - remainingSeconds: 距时段结束的剩余秒数（App 层计算，已处理跨零点）。
+    ///   - endTimeText: 时段结束时刻展示文本，供遮罩显示"到 X 结束"锚点。
+    ///   - deadline: 时段结束的绝对时刻（唯一真相）。
+    private func triggerSchedule(remainingSeconds: Int, endTimeText: String, deadline: Date) {
+        // 已经是时段强制（resting / 推迟中的 working / restCompleted）→ 不重复触发，
+        // 否则会重置正在进行的时段休息或推迟倒计时。
+        guard state.trigger != .schedule else { return }
+
+        state.scheduleRemainingSeconds = max(0, remainingSeconds)
+        state.scheduleEndTimeText = endTimeText
+        state.scheduleDeadline = deadline
+
+        switch state.phase {
+        case .working:
+            enterResting(trigger: .schedule)
+        case .resting:
+            // 工作区间遮罩正在显示时进入了时段 → 无缝切换到时段逻辑：
+            // phase 保持 .resting（遮罩窗口不关不重建，UI 经 @ObservedObject 自动换新内容），
+            // 只切换触发来源与倒计时语义（预设休息时长 → 距时段结束），摩擦规则换成时段版。
+            switchToScheduleWhileResting()
+        case .restCompleted:
+            // 极窄边界：完成态时进入时段，按新时段重新进入休息。
+            enterResting(trigger: .schedule)
+        }
+    }
+
+    /// 休息进行中（workInterval 触发）切入时段强制：保持 resting phase，
+    /// 原地切换触发来源、倒计时与摩擦规则。不重置 restElapsedSeconds ——
+    /// 用户已经等待的禁点时间继续累计，按钮状态平滑延续，体验上"无缝"。
+    private func switchToScheduleWhileResting() {
+        state.trigger = .schedule
+        state.restRemainingSeconds = max(0, state.scheduleRemainingSeconds)
+        // 时段强制用 Schedule 摩擦规则：不可跳过、可推迟 2 次。
+        // 禁点倒计时沿用已等待时间；若原规则禁点更长，按钮稍晚解禁也无妨。
+        state.postponeRemaining = config.scheduleFriction.postponeLimit
+        state.skipRemaining = config.scheduleFriction.skipLimit
+        // 进入时段即结束任何未走完的 workInterval 推迟倒计时。
+        state.postponeCountdownSeconds = 0
+        state.postponeDeadline = nil
     }
 
     /// 一个连续工作 episode 结束（休息完成 / AFK 自然休息）：归零重记，摩擦计数回满。
+    /// 碎片空闲与推迟倒计时也一并清零——用户已经完成了真正的休息（自然休息或休息完成），
+    /// 之前累积的"碎片"和未走完的"推迟"都不再需要延续。
     private func resetWorkInterval() {
         state.activeSeconds = 0
         state.postponeRemaining = config.friction.postponeLimit
         state.skipRemaining = config.friction.skipLimit
+        state.fragmentRestSeconds = 0
+        state.postponeCountdownSeconds = 0
+        state.postponedSeconds = 0
+        state.scheduleRemainingSeconds = 0
+        state.scheduleEndTimeText = ""
+        state.scheduleDeadline = nil
+        state.postponeDeadline = nil
+        state.trigger = .workInterval
     }
 }

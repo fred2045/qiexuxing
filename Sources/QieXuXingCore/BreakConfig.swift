@@ -4,6 +4,7 @@ import Foundation
 /// 支持跨零点：当 start > end 时表示跨越午夜。
 public struct TimeWindow: Equatable, Sendable, Codable, Identifiable {
     public var id: UUID = UUID()
+    /// 可选备注（不预设任何用途，由用户自行填写；不影响判定逻辑）。
     public var label: String = ""
     public var startHour: Int = 12
     public var startMinute: Int = 30
@@ -85,6 +86,12 @@ public struct BreakConfig: Equatable, Sendable, Codable {
 
     /// 按触发来源取对应摩擦规则。
     public init() {}
+
+    /// 遮罩倒计时的下限（秒）：碎片抵扣后倒计时不能低于这个值。
+    /// 取"按钮禁点时长"与 30 秒的较大者，确保按钮有足够的禁点窗口、遮罩不会一闪而过。
+    public var minimumRestSeconds: Int {
+        max(30, friction.buttonDelaySeconds)
+    }
 
     public func friction(for trigger: BreakTrigger) -> FrictionPolicy {
         switch trigger {

@@ -145,6 +145,48 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跟隨系統（簡體 / 繁體 / English）" } }
       }
     },
+    "浅色" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Light" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "淺色" } }
+      }
+    },
+    "深色" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Dark" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "深色" } }
+      }
+    },
+    "语言切换需重启应用后生效。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Language changes take effect after restarting the app." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "語言切換需重新啟動應用程式後生效。" } }
+      }
+    },
+    "语言已更改" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Language changed" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "語言已變更" } }
+      }
+    },
+    "需要重启应用才能生效。当前工作进度会保留，是否现在重启？" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restart is required to apply the new language. Your current progress will be kept. Restart now?" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "需重新啟動應用程式才會生效。目前的工作進度會保留，是否現在重新啟動？" } }
+      }
+    },
+    "立即重启" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restart Now" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "立即重新啟動" } }
+      }
+    },
+    "稍后手动重启" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Restart Later" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "稍後手動重新啟動" } }
+      }
+    },
     "添加时段" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Add window" } },
@@ -157,6 +199,12 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段強制（午休 / 夜間）" } }
       }
     },
+    "时段强制" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Scheduled breaks" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段強制" } }
+      }
+    },
     "启用时段强制" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable scheduled breaks" } },
@@ -167,6 +215,12 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Name" } },
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "名稱" } }
+      }
+    },
+    "备注" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Note" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "備註" } }
       }
     },
     "离开键鼠超过此时间，判定已休息，重新计时。" : {
@@ -199,6 +253,12 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息 %lld 分鐘 · 離開螢幕" } }
       }
     },
+    "时段内休息 · 到 %@ 结束" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Scheduled break · until %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段內休息 · 到 %@ 結束" } }
+      }
+    },
     "（预设 %lld 分钟）" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "(Preset: %lld min)" } },
@@ -215,6 +275,114 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "QieXuXing · Settings" } },
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "且徐行 · 設定" } }
+      }
+    },
+    "25 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "25 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "25 分鐘" } }
+      }
+    },
+    "45 分钟（一节课）" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "45 min (one lesson)" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "45 分鐘（一節課）" } }
+      }
+    },
+    "50 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "50 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "50 分鐘" } }
+      }
+    },
+    "60 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "60 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "60 分鐘" } }
+      }
+    },
+    "3 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "3 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "3 分鐘" } }
+      }
+    },
+    "5 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "5 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "5 分鐘" } }
+      }
+    },
+    "10 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "10 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "10 分鐘" } }
+      }
+    },
+    "15 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "15 min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "15 分鐘" } }
+      }
+    },
+    "关闭" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Off" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "關閉" } }
+      }
+    },
+    "5 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "5 s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "5 秒" } }
+      }
+    },
+    "10 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "10 s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "10 秒" } }
+      }
+    },
+    "%lld 次" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld times" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 次" } }
+      }
+    },
+    "%lld 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 秒" } }
+      }
+    },
+    "%lld 分 %lld 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld min %lld s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 分 %lld 秒" } }
+      }
+    },
+    "推迟 %lld 分钟  %lld/%lld" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone %lld min  %lld/%lld" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲 %lld 分鐘  %lld/%lld" } }
+      }
+    },
+    "跳过  %lld/%lld" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip  %lld/%lld" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過  %lld/%lld" } }
+      }
+    },
+    "已休息 %@" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Rested %@" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "已休息 %@" } }
+      }
+    },
+    "且徐行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "QieXuXing" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "且徐行" } }
       }
     }
   },

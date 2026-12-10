@@ -7,40 +7,60 @@ import SwiftUI
 /// - level = .screenSaver：盖住几乎所有窗口层级。
 /// - collectionBehavior 含 .canJoinAllSpaces + .fullScreenAuxiliary：跨所有 Space，
 ///   且能出现在别的 App 的全屏 Space 之上（这是"盖住全屏 App"的关键）。
+///
+/// 多显示器：为**每个屏幕**各建一个遮罩窗口，覆盖各自屏幕的 frame，
+/// 内容在每个窗口内居中。不能把所有屏幕 frame 做 union 成一个巨型窗口——
+/// 那会跨过屏幕间空隙、坐标系含负值，导致内容偏向一侧（用户实机反馈）。
+/// 遮罩窗口：静默消费键盘事件，消除"叮叮叮"的无效操作提示音。
+///
+/// 遮罩是 .screenSaver 级别的 key window，按键若沿响应链落到 NSResponder 的默认
+/// keyDown 会触发 NSBeep（实机反馈）。不调用 super 即可吞掉，且不影响两件事：
+/// 1. IdleMonitor 读的是系统级 CGEventSource 空闲计时器，与事件是否被消费无关，
+///    所以完成态仍能凭键盘活动结束休息；
+/// 2. resting 态按钮的键盘操作由 NSButton 先处理，不会走到这里。
+private final class BreakOverlayWindow: NSWindow {
+    override func keyDown(with event: NSEvent) {
+        // 故意留空：NSWindow/NSResponder 默认 keyDown 会 beep。
+    }
+}
+
 @MainActor
 final class OverlayPresenter {
 
-    private var window: NSWindow?
+    /// 每个屏幕一个遮罩窗口。
+    private var windows: [NSWindow] = []
 
-    /// 显示遮罩，内容由 SwiftUI view 提供。
+    /// 显示遮罩，内容由 SwiftUI view 提供。为每个屏幕各建一个窗口并居中内容。
     func show<Content: View>(content: Content) {
-        if window == nil {
-            createWindow()
+        // 先清理旧的（屏幕热插拔/分辨率变化时重建）。
+        closeAll()
+
+        let screens = NSScreen.screens
+        // 极端情况：没有任何屏幕（几乎不可能），退化为一个主屏幕。
+        guard !screens.isEmpty else {
+            createWindow(on: NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900),
+                         content: content)
+            return
         }
-        guard let window else { return }
 
-        let hosting = NSHostingView(rootView: content)
-        hosting.frame = window.frame
-        window.contentView = hosting
-
-        // 每次显示都重新覆盖所有屏幕（应对屏幕热插拔/分辨率变化）。
-        window.setFrame(Self.screenUnionFrame(), display: true)
-        hosting.frame = window.contentView?.frame ?? window.frame
+        for screen in screens {
+            createWindow(on: screen.frame, content: content)
+        }
 
         NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
+        for window in windows {
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     /// 隐藏遮罩。
     func hide() {
-        window?.orderOut(nil)
-        window?.contentView = nil
+        closeAll()
     }
 
-    private func createWindow() {
-        let screenFrame = Self.screenUnionFrame()
-        let window = NSWindow(
-            contentRect: screenFrame,
+    private func createWindow<Content: View>(on frame: NSRect, content: Content) {
+        let window = BreakOverlayWindow(
+            contentRect: frame,
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -51,19 +71,20 @@ final class OverlayPresenter {
         window.backgroundColor = .windowBackgroundColor
         window.hasShadow = false
         window.isReleasedWhenClosed = false
-        // 不接受键盘焦点，避免抢走用户正在做的输入；遮罩按钮仍可点击。
         window.acceptsMouseMovedEvents = true
-        self.window = window
+
+        // 内容居中：NSHostingView 尺寸与窗口一致，内部 VStack 居中撑满。
+        let hosting = NSHostingView(rootView: content)
+        window.contentView = hosting
+
+        windows.append(window)
     }
 
-    /// 所有屏幕的并集 frame（多显示器场景）。
-    private static func screenUnionFrame() -> NSRect {
-        let screens = NSScreen.screens
-        guard let first = screens.first else {
-            return NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+    private func closeAll() {
+        for window in windows {
+            window.orderOut(nil)
+            window.contentView = nil
         }
-        return screens.dropFirst().reduce(first.frame) { union, screen in
-            union.union(screen.frame)
-        }
+        windows.removeAll()
     }
 }

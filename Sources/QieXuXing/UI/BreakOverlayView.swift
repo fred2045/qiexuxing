@@ -11,74 +11,117 @@ struct BreakOverlayView: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        let state = model.state
-        let config = model.config
-        ZStack {
-            Color(nsColor: .windowBackgroundColor)
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let state = model.state
+            let config = model.config
+            // 缩放因子：按屏幕短边（高）等比缩放，适配不同分辨率。
+            // 基准短边 900pt（典型笔记本）；小屏缩略、大屏（如 5K）放大。
+            // 下限 0.75 防小屏过小，上限 1.5 防超大屏失控。
+            let shortSide = min(geo.size.width, geo.size.height)
+            let scale = min(1.5, max(0.75, shortSide / 900.0))
 
-            VStack(spacing: 28) {
-                // 情绪锚点（诗句）
-                VStack(spacing: 8) {
-                    Text("莫听穿林打叶声")
-                    Text("何妨吟啸且徐行")
-                }
-                .font(.system(size: 34, weight: .light, design: .serif))
-                .foregroundStyle(.primary)
+            ZStack {
+                Color(nsColor: .windowBackgroundColor)
+                    .ignoresSafeArea()
 
-                switch state.phase {
-                case .resting:
-                    restingContent(state: state, config: config)
-                case .restCompleted:
-                    completedContent(state: state, config: config)
-                case .working:
-                    EmptyView()
+                // 内容整体居中，并撑满窗口：多显示器下每个屏幕各一个窗口，
+                // 内容必须在各自窗口内水平+垂直居中，否则会偏向一侧。
+                VStack(spacing: 28 * scale) {
+                    Spacer(minLength: 0)
+
+                    // 情绪锚点（诗句）
+                    VStack(spacing: 8 * scale) {
+                        Text("莫听穿林打叶声")
+                        Text("何妨吟啸且徐行")
+                    }
+                    .font(.system(size: 34 * scale, weight: .light, design: .serif))
+                    .foregroundStyle(.primary)
+
+                    switch state.phase {
+                    case .resting:
+                        restingContent(state: state, config: config, scale: scale)
+                    case .restCompleted:
+                        completedContent(state: state, config: config, scale: scale)
+                    case .working:
+                        EmptyView()
+                    }
+
+                    Spacer(minLength: 0)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(48 * scale)
             }
-            .padding(48)
+            // 左上角品牌露出：图标 + 名字。遮罩是公开场合（办公室）天然的传播位，
+            // 全屏一弹别人一眼能看到品牌；淡灰小字不抢主文案焦点，字号随分辨率缩放。
+            .overlay(alignment: .topLeading) {
+                HStack(spacing: 6 * scale) {
+                    Image(systemName: "wind")
+                        .font(.system(size: 15 * scale, weight: .medium))
+                    Text("且徐行")
+                        .font(.system(size: 15 * scale, weight: .medium))
+                }
+                .foregroundStyle(.tertiary)
+                .padding(20 * scale)
+            }
         }
     }
 
     // MARK: - 休息中
 
-    private func restingContent(state: BreakState, config: BreakConfig) -> some View {
-        VStack(spacing: 24) {
-            Text("休息 \(config.restDurationSeconds / 60) 分钟 · 离开屏幕")
-                .font(.system(size: 15))
-                .foregroundStyle(.secondary)
+    private func restingContent(state: BreakState, config: BreakConfig, scale: CGFloat) -> some View {
+        VStack(spacing: 24 * scale) {
+            // 时段强制：显示明确的结束时刻锚点（"到 13:00 结束"），
+            // 单看倒计时/进度条不知道在等什么，锚点让"还剩多久"有参照。
+            // 工作区间：文案是"休息 N 分钟"。
+            if state.trigger == .schedule {
+                Text(Self.scheduleAnchorText(state: state))
+                    .font(.system(size: 18 * scale))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(String(
+                    format: String(localized: "休息 %lld 分钟 · 离开屏幕"),
+                    Int64(config.restDurationSeconds / 60)
+                ))
+                    .font(.system(size: 18 * scale))
+                    .foregroundStyle(.secondary)
+            }
 
             // 大倒计时 + 进度条
-            VStack(spacing: 12) {
+            VStack(spacing: 12 * scale) {
                 Text(Formatters.mmss(state.restRemainingSeconds))
-                    .font(.system(size: 84, weight: .ultraLight, design: .monospaced))
-                    .monospacedDigit()
+                    .font(MonoFont.system(size: 96 * scale, weight: .ultraLight))
 
                 ProgressView(value: Self.restProgress(state: state, config: config))
                     .progressViewStyle(.linear)
-                    .frame(width: 320)
+                    .frame(width: 320 * scale)
                     .tint(.green)
             }
 
             // 操作区：禁点期置灰 + 倒计时；之后互斥按钮
-            actionArea(state: state, config: config)
+            actionArea(state: state, config: config, scale: scale)
         }
     }
 
     @ViewBuilder
-    private func actionArea(state: BreakState, config: BreakConfig) -> some View {
+    private func actionArea(state: BreakState, config: BreakConfig, scale: CGFloat) -> some View {
         let delay = config.friction.buttonDelaySeconds
         let elapsed = state.restElapsedSeconds
         let wait = max(0, delay - elapsed)
 
-        VStack(spacing: 10) {
-            HStack(spacing: 16) {
+        VStack(spacing: 10 * scale) {
+            HStack(spacing: 16 * scale) {
                 // 推迟（琥珀）：次数为 0 则隐藏（推迟后 skip 归零 → 跳过按钮消失）
                 if state.postponeRemaining > 0 {
                     Button {
                         model.postpone()
                     } label: {
-                        Text("推迟 10 分钟  \(state.postponeRemaining)/\(config.friction.postponeLimit)")
-                            .frame(minWidth: 180)
+                        Text(String(
+                            format: String(localized: "推迟 %lld 分钟  %lld/%lld"),
+                            Int64(config.friction.postponeDurationSeconds / 60),
+                            Int64(state.postponeRemaining),
+                            Int64(config.friction.postponeLimit)
+                        ))
+                        .frame(minWidth: 180 * scale)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
@@ -90,22 +133,26 @@ struct BreakOverlayView: View {
                     Button {
                         model.skip()
                     } label: {
-                        Text("跳过  \(state.skipRemaining)/\(config.friction.skipLimit)")
-                            .frame(minWidth: 100)
+                        Text(String(
+                            format: String(localized: "跳过  %lld/%lld"),
+                            Int64(state.skipRemaining),
+                            Int64(config.friction.skipLimit)
+                        ))
+                        .frame(minWidth: 100 * scale)
                     }
                     .buttonStyle(.bordered)
                     .disabled(!state.buttonsEnabled)
                 }
             }
             .controlSize(.large)
-            .frame(minHeight: 44)
+            .frame(minHeight: 44 * scale)
+            .font(.system(size: 15 * scale))
 
             // 禁点倒计时提示：按钮可见但不可点时，明确告知还要等多久
             if wait > 0 {
-                Text("\(wait) 秒后可操作")
-                    .font(.system(size: 12))
+                Text(String(format: String(localized: "%lld 秒后可操作"), Int64(wait)))
+                    .font(MonoFont.system(size: 13 * scale))
                     .foregroundStyle(.secondary)
-                    .monospacedDigit()
             }
         }
         .animation(.easeInOut(duration: 0.2), value: state.buttonsEnabled)
@@ -113,27 +160,50 @@ struct BreakOverlayView: View {
 
     // MARK: - 休息完成态
 
-    private func completedContent(state: BreakState, config: BreakConfig) -> some View {
-        VStack(spacing: 20) {
-            Text("已休息 \(Formatters.zhDuration(state.restElapsedSeconds))")
-                .font(.system(size: 26, weight: .light))
+    private func completedContent(state: BreakState, config: BreakConfig, scale: CGFloat) -> some View {
+        VStack(spacing: 20 * scale) {
+            Text(String(
+                format: String(localized: "已休息 %@"),
+                Formatters.localizedDuration(state.restElapsedSeconds)
+            ))
+                .font(MonoFont.system(size: 30 * scale, weight: .light))
                 .foregroundStyle(.green)
 
-            Text("（预设 \(config.restDurationSeconds / 60) 分钟）")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+            // 时段强制：完成态不显示"预设 N 分钟"（时段结束即完成，无预设时长语义）。
+            if state.trigger != .schedule {
+                Text(String(
+                    format: String(localized: "（预设 %lld 分钟）"),
+                    Int64(config.restDurationSeconds / 60)
+                ))
+                    .font(.system(size: 14 * scale))
+                    .foregroundStyle(.secondary)
+            }
 
             Text("动动键盘或鼠标，继续")
-                .font(.system(size: 14))
+                .font(.system(size: 16 * scale))
                 .foregroundStyle(.secondary)
         }
     }
 
     // MARK: - Helpers
 
+    /// 时段强制的锚点文案：把结束时刻讲清楚，如「到 13:00 结束」。
+    /// 结束时刻由 App 层在触发时写入 state.scheduleEndTimeText。
+    private static func scheduleAnchorText(state: BreakState) -> String {
+        let end = state.scheduleEndTimeText.isEmpty ? "—" : state.scheduleEndTimeText
+        return String(format: String(localized: "时段内休息 · 到 %@ 结束"), end)
+    }
+
     private static func restProgress(state: BreakState, config: BreakConfig) -> Double {
-        let total = config.restDurationSeconds
+        // 时段强制：进度基准 = 时段总长度（进入休息时的 scheduleRemainingSeconds 已递减，
+        // 这里用 restRemaining + restElapsed 还原总长）。
+        let total: Double
+        if state.trigger == .schedule {
+            total = Double(state.restRemainingSeconds + state.restElapsedSeconds)
+        } else {
+            total = Double(config.restDurationSeconds)
+        }
         guard total > 0 else { return 0 }
-        return 1.0 - Double(state.restRemainingSeconds) / Double(total)
+        return 1.0 - Double(state.restRemainingSeconds) / total
     }
 }
