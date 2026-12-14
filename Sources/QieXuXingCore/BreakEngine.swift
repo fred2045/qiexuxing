@@ -257,6 +257,9 @@ public final class BreakEngine {
 
         // 空闲回到活动（≤ AFK 阈值）：连续空闲累积清零，正常累计工作。
         idleAccumulator = 0
+        // 用户已回到键鼠前：之前的碎片空闲作废，不再抵扣下次遮罩。
+        // 否则会出现"刚刚一直在用键鼠，遮罩倒计时却从 3 分钟开始"（实机反馈）。
+        state.fragmentRestSeconds = 0
 
         // 规则 3：空闲 ≤ AFK 阈值 → 算真实活动，累计。
         if idleSeconds <= afkThreshold {
@@ -288,6 +291,8 @@ public final class BreakEngine {
             }
         } else {
             idleAccumulator = 0
+            // 推迟期间回到键鼠前：同样作废碎片，避免旧空闲在新一轮遮罩里抵扣。
+            state.fragmentRestSeconds = 0
         }
     }
 
