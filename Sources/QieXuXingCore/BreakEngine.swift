@@ -247,7 +247,10 @@ public final class BreakEngine {
             // 用于抵扣下次遮罩倒计时。跨 tick 持续累积，不因短暂回到活动而立即清零
             // （回到活动时走下面的分支重置 idleAccumulator，但 fragmentRestSeconds 保留）。
             if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
-                state.fragmentRestSeconds += workDelta
+                // 覆盖而非累加：只记最近一次连续空闲的碎片时长。
+                // idleAccumulator 在每次空闲 episode 中从 0 起算、回到活动即清零，
+                // 因此它正是"本次空闲超过 afkThreshold 的秒数"。历史碎片不再滚入新一轮。
+                state.fragmentRestSeconds = Int(idleAccumulator.rounded(.down))
             }
             return
         }
@@ -278,7 +281,10 @@ public final class BreakEngine {
                 return
             }
             if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
-                state.fragmentRestSeconds += workDelta
+                // 覆盖而非累加：只记最近一次连续空闲的碎片时长。
+                // idleAccumulator 在每次空闲 episode 中从 0 起算、回到活动即清零，
+                // 因此它正是"本次空闲超过 afkThreshold 的秒数"。历史碎片不再滚入新一轮。
+                state.fragmentRestSeconds = Int(idleAccumulator.rounded(.down))
             }
         } else {
             idleAccumulator = 0

@@ -119,6 +119,35 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "抵扣后碎片应被消费")
     }
 
+    /// 碎片只记最近一次空闲，不与历史累加（用户 2026-12-10 拍板）。
+    /// 旧实现 += 导致多次短空闲滚成 200+ 秒，遮罩从 5 分钟砍到 1 分钟。
+    func testFragmentRestKeepsOnlyLatestIdleEpisode() {
+        let engine = BreakEngine()
+        // 留 20 秒余量，避免"回到活动"那一下就触发遮罩、把碎片消费掉。
+        work(engine, seconds: engine.config.workIntervalSeconds - 20)
+
+        // 第一次空闲：120 秒（idle 固定 120，每次 tick 累计 1 秒）
+        for _ in 0..<120 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
+
+        // 回到活动：idleAccumulator 清零，但碎片保留（等下次遮罩抵扣）
+        engine.handle(.tick(elapsed: 1, idleSeconds: 0))
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
+
+        // 第二次空闲只有 60 秒 → 碎片应被覆盖成 60，而非累加到 180
+        for _ in 0..<60 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "只记最后一次空闲，不累加历史")
+
+        // 补足剩余 19 秒工作触发遮罩 → 抵扣的是最后一次的 60 秒
+        work(engine, seconds: 19)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 300 - 60, "遮罩抵扣最后一次的 60 秒")
+    }
+
     /// 碎片抵扣的保底：倒计时不能低于 max(按钮禁点时长, 30s)。
     /// 若碎片几乎等于整段休息时长，遮罩仍要保留下限时长。
     func testFragmentCreditHasMinimumFloor() {
