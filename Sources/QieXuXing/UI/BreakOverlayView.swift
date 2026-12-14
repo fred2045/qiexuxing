@@ -104,7 +104,9 @@ struct BreakOverlayView: View {
 
     @ViewBuilder
     private func actionArea(state: BreakState, config: BreakConfig, scale: CGFloat) -> some View {
-        let delay = config.friction.buttonDelaySeconds
+        // 禁点时长按当前触发来源取，和引擎 buttonsEnabled 的判定同源，
+        // 避免 UI 提示已归零但按钮仍灰的错位。
+        let delay = config.friction(for: state.trigger).buttonDelaySeconds
         let elapsed = state.restElapsedSeconds
         let wait = max(0, delay - elapsed)
 

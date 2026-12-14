@@ -96,7 +96,16 @@ public struct BreakConfig: Equatable, Sendable, Codable {
     public func friction(for trigger: BreakTrigger) -> FrictionPolicy {
         switch trigger {
         case .workInterval: return friction
-        case .schedule: return scheduleFriction
+        case .schedule:
+            // 禁点时长（防遮罩弹出瞬间误触）是全局单一设置：用户在设置页改一次，
+            // 对所有遮罩生效。时段强制的差异只在"不可跳过、推迟次数更少"，
+            // 不该另设一套禁点时长。
+            // 旧实现让 scheduleFriction 保留自己的 buttonDelaySeconds，导致 UI 按
+            // friction(5s) 显示"N 秒后可操作"、引擎却按 scheduleFriction(10s) 解禁，
+            // 出现提示消失后按钮仍灰、再过 5 秒才可用的错位（实机 bug）。
+            var policy = scheduleFriction
+            policy.buttonDelaySeconds = friction.buttonDelaySeconds
+            return policy
         }
     }
 

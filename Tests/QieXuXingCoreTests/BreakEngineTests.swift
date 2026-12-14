@@ -510,6 +510,34 @@ final class BreakEngineTests: XCTestCase {
 
     // MARK: - 时段强制（更强约束）
 
+    /// 禁点时长是全局单一设置：时段强制与工作区间共用用户设置的 buttonDelaySeconds，
+    /// 不能各用一套（否则 UI 按 5 秒提示、引擎按 10 秒解禁，出现提示消失后按钮仍灰）。
+    func testScheduleButtonDelayUsesSharedConfig() {
+        var config = BreakConfig()
+        config.friction.buttonDelaySeconds = 5          // 用户在设置页改的值
+        config.scheduleFriction.buttonDelaySeconds = 10  // 内部默认值，不应生效
+        XCTAssertEqual(config.friction(for: .schedule).buttonDelaySeconds, 5,
+                       "时段强制的禁点时长必须跟随用户设置")
+        XCTAssertEqual(config.friction(for: .workInterval).buttonDelaySeconds, 5)
+        // 时段强制的其他约束（不可跳过、推迟次数）不受影响
+        XCTAssertEqual(config.friction(for: .schedule).skipLimit, 0)
+        XCTAssertEqual(config.friction(for: .schedule).postponeLimit, 2)
+    }
+
+    /// 时段遮罩：按钮在第 5 秒解禁（不是内部默认的第 10 秒）。
+    func testScheduleButtonEnablesAtConfiguredDelay() {
+        var config = BreakConfig()
+        config.friction.buttonDelaySeconds = 5
+        let engine = BreakEngine(config: config)
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
+        XCTAssertFalse(engine.state.buttonsEnabled, "刚弹出应在禁点期")
+
+        for _ in 0..<5 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 0))
+        }
+        XCTAssertTrue(engine.state.buttonsEnabled, "第 5 秒应解禁，与 UI 提示一致")
+    }
+
     func testScheduleCannotSkip() {
         let engine = BreakEngine()
         work(engine, seconds: 100)
