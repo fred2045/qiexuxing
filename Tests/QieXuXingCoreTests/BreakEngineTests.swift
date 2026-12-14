@@ -98,56 +98,48 @@ final class BreakEngineTests: XCTestCase {
 
     // MARK: - 碎片化空闲抵扣遮罩时长
 
-    /// 用户回到键鼠前，之前的碎片空闲必须作废：遮罩从满时长开始。
-    /// 实机反馈："刚刚一直在用键鼠，遮罩倒计时却不是 5 分钟"。
-    func testActivityClearsFragmentBeforeMask() {
+    /// 紧邻遮罩的那段空闲要抵扣：它与遮罩后的休息连成"同一整段休息"。
+    /// 用户 2026-12-14 拍板——"遮罩显示前没有键鼠活动的时间抵扣进去"。
+    func testFragmentImmediatelyBeforeMaskIsCredited() {
         let engine = BreakEngine()
         work(engine, seconds: engine.config.workIntervalSeconds - 1)
 
-        // 碎片空闲 60 秒
+        // 紧邻触发点的空闲 60 秒
         for _ in 0..<60 {
             engine.handle(.tick(elapsed: 1, idleSeconds: 120))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "空闲期间碎片照常记录")
 
-        // 回到键鼠，工作 1 秒触发遮罩 → 碎片必须已作废，遮罩从满时长开始
+        // 回到键鼠，工作 1 秒即触发遮罩 → 这段紧邻的空闲应保留并抵扣
         engine.handle(.tick(elapsed: 1, idleSeconds: 0))
         XCTAssertEqual(engine.state.phase, .resting)
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "回到活动应清空碎片")
-        XCTAssertEqual(engine.state.restRemainingSeconds, engine.config.restDurationSeconds,
-                       "用过键鼠后遮罩必须从满时长 5 分钟开始")
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "抵扣后碎片应被消费")
+        XCTAssertEqual(engine.state.restRemainingSeconds, engine.config.restDurationSeconds - 60,
+                       "紧邻遮罩的 60 秒空闲应抵扣，遮罩从 4 分钟开始")
     }
 
-    /// 回到活动即清空碎片：既覆盖历史，又杜绝"刚用键鼠却被旧空闲抵扣"。
-    /// 用户 2026-12-14 拍板——有键鼠动作后之前的连续空闲应清空。
-    func testActivityClearsFragmentImmediately() {
+    /// 被工作隔断的更早空闲作废，只剩最近一次空闲的时长。
+    /// 用户："再早之前的都不算"。
+    func testWorkInterruptClearsOlderFragment() {
         let engine = BreakEngine()
-        work(engine, seconds: engine.config.workIntervalSeconds - 20)
+        work(engine, seconds: engine.config.workIntervalSeconds - 130)
 
-        // 第一次空闲 120 秒
+        // 第一段空闲 120 秒（更早）
         for _ in 0..<120 {
             engine.handle(.tick(elapsed: 1, idleSeconds: 120))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
 
-        // 任何一次键鼠活动（idle=0）→ 碎片立即清零
+        // 回到键鼠工作，但尚未触发遮罩 → 这段空闲被隔断，作废
         engine.handle(.tick(elapsed: 1, idleSeconds: 0))
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "回到活动即清空，不保留")
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "被工作隔断的更早空闲应作废")
 
-        // 第二次空闲只有 60 秒 → 从 0 重新记，不累加历史
+        // 第二段空闲 60 秒 → 从 0 重新记，不累加第一段
         for _ in 0..<60 {
             engine.handle(.tick(elapsed: 1, idleSeconds: 120))
         }
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "只记本次空闲，不累加")
-
-        // 再回到活动 → 再次清零
-        engine.handle(.tick(elapsed: 1, idleSeconds: 0))
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 0)
-
-        // 补足工作触发遮罩 → 满 5 分钟，无任何抵扣
-        work(engine, seconds: 19)
-        XCTAssertEqual(engine.state.phase, .resting)
-        XCTAssertEqual(engine.state.restRemainingSeconds, 300)
+        XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "只记最近一次空闲，不累加历史")
     }
 
     /// 碎片抵扣的保底：倒计时不能低于 max(按钮禁点时长, 30s)。

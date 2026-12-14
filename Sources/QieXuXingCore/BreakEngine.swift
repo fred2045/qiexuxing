@@ -257,13 +257,22 @@ public final class BreakEngine {
 
         // 空闲回到活动（≤ AFK 阈值）：连续空闲累积清零，正常累计工作。
         idleAccumulator = 0
-        // 用户已回到键鼠前：之前的碎片空闲作废，不再抵扣下次遮罩。
-        // 否则会出现"刚刚一直在用键鼠，遮罩倒计时却从 3 分钟开始"（实机反馈）。
-        state.fragmentRestSeconds = 0
 
         // 规则 3：空闲 ≤ AFK 阈值 → 算真实活动，累计。
         if idleSeconds <= afkThreshold {
-            state.activeSeconds += workDelta
+            let projected = state.activeSeconds + workDelta
+
+            // 碎片作废的时机：先看这一 tick 会不会触发遮罩。
+            // - 会触发 → 刚结束的那段空闲紧邻遮罩、没被工作隔断，它与遮罩后的休息
+            //   连成"同一整段休息"，必须保留用于抵扣（用户 2026-12-14 拍板）。
+            // - 不会触发 → 用户真的回去继续工作了，那段空闲已是"更早之前"的，
+            //   按用户要求作废，不再抵扣后续遮罩。
+            // 上一版无条件清零把紧邻遮罩的空闲也清掉，导致抵扣永久失效（实机反馈）。
+            if projected < state.workIntervalSeconds {
+                state.fragmentRestSeconds = 0
+            }
+
+            state.activeSeconds = projected
             if state.activeSeconds >= state.workIntervalSeconds {
                 enterResting(trigger: .workInterval)
             }
