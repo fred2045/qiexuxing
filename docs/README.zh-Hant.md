@@ -20,8 +20,7 @@
 
 它**完全離線**——不註冊、不登入、不上傳任何資料、不發出任何網路請求。你的工作習慣，只存在於你自己的電腦上。
 
-<!-- 截圖：全螢幕休息遮罩 -->
-<!-- ![休息遮罩](docs/screenshots/overlay.png) -->
+![休息遮罩](screenshots/overlay.zh.png)
 
 ---
 
@@ -93,8 +92,7 @@ open QieXuXing.app
 
 腳本會建置 SwiftPM 套件、組裝 `QieXuXing.app`、編譯 String Catalog，並用固定 bundle id（`dev.fred.qiexuxing`）做 ad-hoc 簽名，保證 macOS 隱私授權在每次重新打包後仍被記住。
 
-<!-- 截圖：設定視窗 -->
-<!-- ![設定](docs/screenshots/settings.png) -->
+![設定](screenshots/settings.zh.png)
 
 ---
 
@@ -111,8 +109,7 @@ open QieXuXing.app
 
 閒置用 `CGEventSource.secondsSinceLastEventType` 讀取，只讀系統維護的閒置計時器——**從不檢查事件內容，也無需任何權限**。
 
-<!-- 截圖：選單列彈窗 -->
-<!-- ![選單列彈窗](docs/screenshots/menubar.png) -->
+![選單列彈窗](screenshots/menubar.zh.png)
 
 ---
 

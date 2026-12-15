@@ -20,8 +20,7 @@ When the reminder finally comes, it doesn't show a tiny badge. It puts a **full-
 
 It is **completely offline** — no account, no login, no uploads, no network requests. Your work habits live only on your own machine.
 
-<!-- SCREENSHOT: full-screen break overlay -->
-<!-- ![Break overlay](docs/screenshots/overlay.png) -->
+![Break overlay](docs/screenshots/overlay.png)
 
 ---
 
@@ -93,8 +92,7 @@ open QieXuXing.app
 
 The script builds the SwiftPM package, assembles `QieXuXing.app`, compiles the String Catalog, and ad-hoc signs it with a fixed bundle identifier (`dev.fred.qiexuxing`) so macOS privacy grants persist across rebuilds.
 
-<!-- SCREENSHOT: settings window -->
-<!-- ![Settings](docs/screenshots/settings.png) -->
+![Settings](docs/screenshots/settings.png)
 
 ---
 
@@ -111,8 +109,7 @@ The script builds the SwiftPM package, assembles `QieXuXing.app`, compiles the S
 
 Idle is measured with `CGEventSource.secondsSinceLastEventType`, which reads only the system-maintained idle timer — no event content is ever inspected, and **no permission is required**.
 
-<!-- SCREENSHOT: menu-bar popover -->
-<!-- ![Menu bar popover](docs/screenshots/menubar.png) -->
+![Menu bar popover](docs/screenshots/menubar.png)
 
 ---
 
