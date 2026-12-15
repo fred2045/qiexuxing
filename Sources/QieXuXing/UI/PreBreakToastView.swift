@@ -9,31 +9,31 @@ struct PreBreakToastView: View {
     var body: some View {
         let notice = model.prebreak
 
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 11) {
             // 品牌锚点：和遮罩/面板一致的左上角露出。
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: "wind")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
                 Text("且徐行")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 13, weight: .medium))
             }
             .foregroundStyle(.tertiary)
 
             if let notice {
                 Text(leadText(notice))
-                    .font(MonoFont.system(size: 15, weight: .semibold))
+                    .font(MonoFont.system(size: 20, weight: .semibold))
 
                 Text(detailText(notice))
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .frame(width: 216, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(width: 320, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 12)
                 .stroke(.separator.opacity(0.5), lineWidth: 0.5)
         }
     }
