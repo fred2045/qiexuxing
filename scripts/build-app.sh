@@ -70,3 +70,19 @@ codesign --force --sign - \
 
 echo "✓ 完成：$APP"
 echo "  运行：open $APP"
+
+# ---- 发布包（zip + sha256）----
+# 用 ditto 而非 zip：ditto 保留符号链接与签名语义，macOS 解压后 Gatekeeper
+# 判定才会与本地 .app 一致。--norsrc/--noextattr/--noacl 去掉 HFS+ 的 ._* 
+# AppleDouble 元数据（否则 zip 里会多出一倍的隐藏垃圾文件），签名仍有效。
+# 版本号直接读 Info.plist，避免手抄不一致。
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT/Info.plist")"
+DIST="$ROOT/dist"
+ZIP="$DIST/QieXuXing-${VERSION}-arm64.zip"
+mkdir -p "$DIST"
+rm -f "$ZIP" "$ZIP.sha256" 2>/dev/null || true
+echo "▶ 生成发布包：$ZIP"
+ditto -c -k --keepParent --norsrc --noextattr --noacl "$APP" "$ZIP"
+shasum -a 256 "$ZIP" | awk '{print $1}' > "$ZIP.sha256"
+echo "✓ 发布包：$(basename "$ZIP") ($(du -h "$ZIP" | cut -f1))"
+echo "  sha256: $(cat "$ZIP.sha256")"
