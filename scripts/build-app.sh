@@ -27,9 +27,9 @@ mkdir -p "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/QieXuXing"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 
-# App 图标（.icns）：由 design/icons/AppIcon.iconset 生成，若存在则打进 bundle。
-if [[ -f "$ROOT/design/icons/app-icon.icns" ]]; then
-  cp "$ROOT/design/icons/app-icon.icns" "$APP/Contents/Resources/AppIcon.icns"
+# App 图标（.icns）：由 icons/AppIcon.iconset 生成，若存在则打进 bundle。
+if [[ -f "$ROOT/icons/app-icon.icns" ]]; then
+  cp "$ROOT/icons/app-icon.icns" "$APP/Contents/Resources/AppIcon.icns"
   # Info.plist 里 CFBundleIconFile 指向 AppIcon（不含扩展名）。
   /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$APP/Contents/Info.plist" 2>/dev/null \
     || /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
@@ -39,7 +39,7 @@ fi
 # 不依赖 SwiftPM 的资源子 bundle（Bundle.module 在命令行打包的 app 里解析不到）。
 for icon in statusbar-working statusbar-resting; do
   for suffix in "" "@2x"; do
-    src="$ROOT/design/icons/${icon}${suffix}.png"
+    src="$ROOT/icons/${icon}${suffix}.png"
     [[ -f "$src" ]] && cp "$src" "$APP/Contents/Resources/"
   done
 done
