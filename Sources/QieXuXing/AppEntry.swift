@@ -297,6 +297,11 @@ struct QieXuXingApp: App {
     var body: some Scene {
         // 状态栏由 AppDelegate 用 NSStatusItem 完全接管；MenuBarExtra 已弃用。
         // 提供一个空 Settings scene 满足 SwiftUI App 必须有 Scene 的要求（LSUIElement 下不可见）。
+        // 真实设置窗口由 AppCoordinator 手动管理（菜单栏「设置」入口），不要走这个空壳。
+        // 必须同时去掉系统默认的「设置…」(⌘,) 命令，否则误按 ⌘, 会弹出没有内容的空白窗口。
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {}
+            }
     }
 }
