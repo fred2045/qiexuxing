@@ -195,18 +195,6 @@ final class AppCoordinator: ObservableObject {
         // 心跳必须在 App 启动时就跑，不能挂在菜单面板的 .task 上——
         // MenuBarExtra 的 content 是懒创建的，面板没打开过时定时器根本不存在。
         model.start()
-
-        // 临时预览开关：启动前 touch /tmp/qiexu_preview_token，App 启动后检测并消费。
-        // 用哨兵文件而非 CommandLine.arguments：`open -a <app> --args xxx` 经 LaunchServices
-        // 启动时参数不进 CommandLine（实机两次预览都没触发），哨兵文件最可靠。
-        // 延后到启动完成后触发：init 阶段 run loop 未稳，@Published 主线程订阅会丢边沿。
-        let token = "/tmp/qiexu_preview_token"
-        if FileManager.default.fileExists(atPath: token) {
-            try? FileManager.default.removeItem(atPath: token)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.model.previewToast()
-            }
-        }
     }
 
     // MARK: 设置窗口（手动管理，避免启动时自动弹出）

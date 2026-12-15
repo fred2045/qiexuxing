@@ -53,17 +53,6 @@ final class AppModel: ObservableObject {
     /// 工作区间与时段强制各有预告窗口，统一在这里派生，UI 只看这一个值。
     @Published private(set) var prebreak: PrebreakNotice?
 
-    /// 临时预览：在此刻之前强制显示一张示例预告卡片，用于启动参数 --preview-toast
-    /// 现场检查外观。到点后自动撤销，回到正常派生逻辑。
-    private var previewUntil: Date?
-    /// 预览时长，兼作预览卡片进度条的分母。
-    private var previewTotalSeconds: Int = 12
-    func previewToast(duration: TimeInterval = 12) {
-        previewUntil = Date().addingTimeInterval(duration)
-        previewTotalSeconds = max(1, Int(duration.rounded()))
-        updatePrebreak(at: Date())
-    }
-
     init(config: BreakConfig = AppModel.loadConfig(), idleMonitor: IdleProviding = IdleMonitor()) {
         self.config = config
         self.idleMonitor = idleMonitor
@@ -194,21 +183,6 @@ final class AppModel: ObservableObject {
     ///   "距下一个尚未触发的时段开始"的秒数，落在提前量窗口内就预告。
     /// 已经在休息/完成态、或正处时段 episode（含推迟）时不预告——遮罩已经在场。
     private func updatePrebreak(at now: Date) {
-        // 临时预览覆盖：--preview-toast 启动时显示示例卡片，到点自动撤销。
-        if let until = previewUntil {
-            if now < until {
-                let remain = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
-                let notice = PrebreakNotice(
-                    trigger: .workInterval, seconds: remain,
-                    totalSeconds: previewTotalSeconds,
-                    restSeconds: config.restDurationSeconds, endTimeText: ""
-                )
-                if prebreak != notice { prebreak = notice }
-                return
-            }
-            previewUntil = nil
-        }
-
         guard state.phase == .working, state.trigger != .schedule else {
             if prebreak != nil { prebreak = nil }
             return
