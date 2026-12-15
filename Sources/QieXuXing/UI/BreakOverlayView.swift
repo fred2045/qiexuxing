@@ -121,7 +121,7 @@ struct BreakOverlayView: View {
                             format: String(localized: "推迟 %lld 分钟  %lld/%lld"),
                             Int64(config.friction.postponeDurationSeconds / 60),
                             Int64(state.postponeRemaining),
-                            Int64(config.friction.postponeLimit)
+                            Int64(config.friction(for: state.trigger).postponeLimit)
                         ))
                         .frame(minWidth: 180 * scale)
                     }
@@ -138,7 +138,7 @@ struct BreakOverlayView: View {
                         Text(String(
                             format: String(localized: "跳过  %lld/%lld"),
                             Int64(state.skipRemaining),
-                            Int64(config.friction.skipLimit)
+                            Int64(config.friction(for: state.trigger).skipLimit)
                         ))
                         .frame(minWidth: 100 * scale)
                     }

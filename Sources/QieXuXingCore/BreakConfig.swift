@@ -103,9 +103,26 @@ public struct BreakConfig: Equatable, Sendable, Codable {
         max(30, friction.buttonDelaySeconds)
     }
 
+    /// 跳过次数：固定 1（需求 §10.4）——一个 episode 内最多"逃"一个周期，
+    /// 跳过后互斥禁用推迟。不再由用户设置。
+    public var workSkipLimit: Int { 1 }
+
+    /// 推迟次数 = ⌊工作区间 / 单次推迟时长⌋（需求 §10.6 联动，2026-12-15 定稿）。
+    /// 保证推迟总时长 ≤ 一个工作区间，配合封顶 = 2 × 工作区间。
+    /// 默认 45 分钟 → 4 次；25 分钟 → 2 次；60 分钟 → 6 次。不再由用户设置。
+    public var workPostponeLimit: Int {
+        guard friction.postponeDurationSeconds > 0 else { return 0 }
+        return workIntervalSeconds / friction.postponeDurationSeconds
+    }
+
     public func friction(for trigger: BreakTrigger) -> FrictionPolicy {
         switch trigger {
-        case .workInterval: return friction
+        case .workInterval:
+            // 次数是派生值，不读 friction 里可能残留的历史配置（旧版本曾可在设置页改）。
+            var policy = friction
+            policy.skipLimit = workSkipLimit
+            policy.postponeLimit = workPostponeLimit
+            return policy
         case .schedule:
             // 禁点时长（防遮罩弹出瞬间误触）是全局单一设置：用户在设置页改一次，
             // 对所有遮罩生效。时段强制的差异只在"不可跳过、推迟次数更少"，

@@ -91,18 +91,6 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "摩擦" } }
       }
     },
-    "跳过次数" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip limit" } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過次數" } }
-      }
-    },
-    "推迟次数" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone limit" } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲次數" } }
-      }
-    },
     "禁点时长" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Button lock delay" } },
@@ -229,10 +217,10 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "離開鍵鼠超過此時間，判定已休息，重新計時。" } }
       }
     },
-    "跳过与推迟互斥；连续工作封顶 %lld 分钟（2 倍工作区间）。" : {
+    "跳过固定 1 次；推迟 %lld 次（区间÷10 分钟）；两者互斥，连续工作封顶 %lld 分钟（2 倍区间）。" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip and postpone are mutually exclusive; continuous work caps at %lld min (2 work intervals)." } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過與推遲互斥；連續工作上限 %lld 分鐘（2 倍工作區間）。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip fixed at 1; postpone %lld× (interval÷10 min); mutually exclusive, continuous work caps at %lld min (2 intervals)." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過固定 1 次；推遲 %lld 次（區間÷10 分鐘）；兩者互斥，連續工作上限 %lld 分鐘（2 倍區間）。" } }
       }
     },
     "时段内不弹跳过，只能推迟 2 次；跨零点如 23:00—07:00。" : {

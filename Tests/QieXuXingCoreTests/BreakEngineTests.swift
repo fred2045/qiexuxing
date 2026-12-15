@@ -330,6 +330,23 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.phase, .resting, "50 分钟到顶，无出口，不能突破封顶")
     }
 
+    /// 次数是派生值：跳过恒 1，推迟 = ⌊区间/10⌋，随区间联动；设置页不可改。
+    func testFrictionCountsAreDerivedFromInterval() {
+        for (minutes, expectedPostpone) in [(25, 2), (45, 4), (50, 5), (60, 6)] {
+            var config = BreakConfig()
+            config.workIntervalSeconds = minutes * 60
+            let work = config.friction(for: .workInterval)
+            XCTAssertEqual(work.skipLimit, 1, "\(minutes) 分钟：跳过恒为 1")
+            XCTAssertEqual(work.postponeLimit, expectedPostpone, "\(minutes) 分钟：推迟 = ⌊区间/10⌋")
+            XCTAssertLessThanOrEqual(work.postponeLimit * work.postponeDurationSeconds,
+                                     config.workIntervalSeconds, "推迟总时长不得超过一个工作区间")
+        }
+        // 时段强制是独立规则：不可跳过、固定推迟 2 次，不受区间联动影响。
+        var cfg = BreakConfig(); cfg.workIntervalSeconds = 25 * 60
+        XCTAssertEqual(cfg.friction(for: .schedule).skipLimit, 0)
+        XCTAssertEqual(cfg.friction(for: .schedule).postponeLimit, 2)
+    }
+
     func testPostponeCapBelowTwoIntervals() {
         let engine = BreakEngine()
         workUntilBreak(engine)                      // 45 分钟
@@ -737,7 +754,7 @@ final class BreakEngineTests: XCTestCase {
         let remaining = engine.state.restRemainingSeconds
         let postpone = engine.state.postponeRemaining
         var newConfig = BreakConfig()
-        newConfig.friction.postponeLimit = 6
+        newConfig.workIntervalSeconds = 25 * 60   // 次数已派生、不可配；用区间变化触发 updateConfig
         engine.updateConfig(newConfig)
         XCTAssertEqual(engine.state.phase, .resting)
         XCTAssertEqual(engine.state.restRemainingSeconds, remaining)

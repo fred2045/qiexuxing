@@ -78,21 +78,6 @@ struct SettingsView: View {
     private static func frictionSection(model: AppModel) -> some View {
         GroupBox("摩擦") {
             VStack(alignment: .leading, spacing: 10) {
-                Picker("跳过次数", selection: Binding(
-                    get: { model.config.friction.skipLimit },
-                    set: { model.config.friction.skipLimit = $0; model.applyConfig() }
-                )) {
-                    Text("0").tag(0)
-                    Text("1").tag(1)
-                }
-                Picker("推迟次数", selection: Binding(
-                    get: { model.config.friction.postponeLimit },
-                    set: { model.config.friction.postponeLimit = $0; model.applyConfig() }
-                )) {
-                    ForEach(0...6, id: \.self) {
-                        Text(String(format: String(localized: "%lld 次"), $0)).tag($0)
-                    }
-                }
                 Picker("禁点时长", selection: Binding(
                     get: { model.config.friction.buttonDelaySeconds },
                     set: { model.config.friction.buttonDelaySeconds = $0; model.applyConfig() }
@@ -101,7 +86,11 @@ struct SettingsView: View {
                         Text(LocalizedStringKey(option.label)).tag(option.seconds)
                     }
                 }
-                Text(String(format: String(localized: "跳过与推迟互斥；连续工作封顶 %lld 分钟（2 倍工作区间）。"), model.config.maxContinuousWorkSeconds / 60))
+                Text(String(
+                    format: String(localized: "跳过固定 1 次；推迟 %lld 次（区间÷10 分钟）；两者互斥，连续工作封顶 %lld 分钟（2 倍区间）。"),
+                    Int64(model.config.workPostponeLimit),
+                    Int64(model.config.maxContinuousWorkSeconds / 60)
+                ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

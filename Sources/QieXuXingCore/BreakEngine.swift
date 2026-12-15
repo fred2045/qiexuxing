@@ -44,8 +44,9 @@ public final class BreakEngine {
         var state = BreakState()
         state.workIntervalSeconds = config.workIntervalSeconds
         state.warningLeadSeconds = config.warningLeadSeconds
-        state.postponeRemaining = config.friction.postponeLimit
-        state.skipRemaining = config.friction.skipLimit
+        let workFriction = config.friction(for: .workInterval)
+        state.postponeRemaining = workFriction.postponeLimit
+        state.skipRemaining = workFriction.skipLimit
         self.state = state
     }
 
@@ -441,8 +442,9 @@ public final class BreakEngine {
     /// 之前累积的"碎片"和未走完的"推迟"都不再需要延续。
     private func resetWorkInterval() {
         state.activeSeconds = 0
-        state.postponeRemaining = config.friction.postponeLimit
-        state.skipRemaining = config.friction.skipLimit
+        let workFriction = config.friction(for: .workInterval)
+        state.postponeRemaining = workFriction.postponeLimit
+        state.skipRemaining = workFriction.skipLimit
         state.fragmentRestSeconds = 0
         state.postponeCountdownSeconds = 0
         state.postponedSeconds = 0
