@@ -38,13 +38,14 @@ final class OverlayPresenter {
         let screens = NSScreen.screens
         // 极端情况：没有任何屏幕（几乎不可能），退化为一个主屏幕。
         guard !screens.isEmpty else {
-            createWindow(on: NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900),
-                         content: content)
+            let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            createWindow(on: Self.overlayFrame(from: frame, screen: NSScreen.main), content: content)
             return
         }
 
         for screen in screens {
-            createWindow(on: screen.frame, content: content)
+            // 让出菜单栏：遮罩顶部止于菜单栏下沿，系统时钟/其他 App 的菜单保持可见。
+            createWindow(on: Self.overlayFrame(from: screen.frame, screen: screen), content: content)
         }
 
         NSApp.activate(ignoringOtherApps: true)
@@ -56,6 +57,22 @@ final class OverlayPresenter {
     /// 隐藏遮罩。
     func hide() {
         closeAll()
+    }
+
+    /// 把屏幕 frame 裁掉顶部菜单栏那一条，得到遮罩实际覆盖区域。
+    /// 菜单栏高度 = frame.maxY − visibleFrame.maxY（visibleFrame 已排除菜单栏与 Dock，
+    /// 只取上边界差值即可，底部 Dock 区域仍由遮罩覆盖，保持强提醒）。
+    /// 全屏 Space 下菜单栏自动隐藏，visibleFrame.maxY == frame.maxY，差值为 0，
+    /// 遮罩自然铺满整屏——正是期望行为，无需特判。
+    nonisolated private static func overlayFrame(from frame: NSRect, screen: NSScreen?) -> NSRect {
+        guard let screen else { return frame }
+        let menuBarHeight = max(0, frame.maxY - screen.visibleFrame.maxY)
+        return NSRect(
+            x: frame.minX,
+            y: frame.minY,
+            width: frame.width,
+            height: frame.height - menuBarHeight
+        )
     }
 
     private func createWindow<Content: View>(on frame: NSRect, content: Content) {

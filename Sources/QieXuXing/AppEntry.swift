@@ -148,10 +148,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 final class AppCoordinator: ObservableObject {
     let model = AppModel()
     let overlay = OverlayPresenter()
+    private let preBreakToast = PreBreakToastPresenter()
 
     private var settingsWindow: NSWindow?
+    private var toastCancellable: AnyCancellable?
 
     init() {
+        // 提前提醒窗口（默认最后 30 秒）→ 左下角预告卡片。
+        // 用 isApproachingBreak 的边沿驱动，removeDuplicates 避免每秒重复 show/hide。
+        toastCancellable = model.$state
+            .map(\.isApproachingBreak)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] approaching in
+                guard let self else { return }
+                if approaching { self.preBreakToast.show(model: self.model) }
+                else { self.preBreakToast.hide() }
+            }
+
         // 阶段变化 → 显示/隐藏全屏遮罩
         model.onPhaseChanged = { [weak self] phase in
             guard let self else { return }
