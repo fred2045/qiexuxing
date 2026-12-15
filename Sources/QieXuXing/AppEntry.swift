@@ -22,11 +22,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// popover 的 .transient 自动关闭依赖激活态变化，在此失效，必须自己监听。
     private var outsideClickMonitor: Any?
 
+    /// 系统正在关机/注销：此时必须放行退出，否则会卡住系统注销流程。
+    private var isSystemPoweringOff = false
+
+    /// Cmd+Q 拦截：休息期（含完成态）拒绝退出，保护强制休息与状态快照。
+    /// 系统关机/注销、以及 App 自己发起的 quit/restart 不受此限。
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if isSystemPoweringOff || coordinator.allowTermination { return .terminateNow }
+        switch coordinator.model.state.phase {
+        case .resting, .restCompleted:
+            coordinator.showTerminationBlockedHint()
+            return .terminateCancel
+        case .working:
+            return .terminateNow
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 菜单栏 app：隐藏 Dock 图标（LSUIElement 已在 Info.plist 配置，这里兜底）。
         NSApp.setActivationPolicy(.accessory)
         AppearanceManager.apply(AppearanceManager.current())
         setupStatusBar()
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willPowerOffNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.isSystemPoweringOff = true }
+        }
     }
 
     private func setupStatusBar() {
@@ -153,6 +175,15 @@ final class AppCoordinator: ObservableObject {
     private var settingsWindow: NSWindow?
     private var toastCancellable: AnyCancellable?
 
+    /// 退出放行：只由 App 自己发起的 quit()/restart() 置位，让 applicationShouldTerminate 放行。
+    /// 默认 false —— Cmd+Q 不经过这里，因此休息期会被拦截。
+    var allowTermination = false
+
+    /// 休息期 Cmd+Q 被拒时，在遮罩上显示短暂提示（不弹系统弹窗，避免被遮罩盖住）。
+    func showTerminationBlockedHint() {
+        model.flashTerminationHint()
+    }
+
     init() {
         // 提前提醒窗口（工作区间最后 30 秒 / 时段开始前 30 秒）→ 左下角预告卡片。
         // 用 prebreak 是否为 nil 的边沿驱动，removeDuplicates 避免每秒重复 show/hide；
@@ -220,6 +251,7 @@ final class AppCoordinator: ObservableObject {
     func quit() {
         model.persistState()
         model.stop()
+        allowTermination = true
         NSApp.terminate(nil)
     }
 
@@ -227,6 +259,7 @@ final class AppCoordinator: ObservableObject {
     func restart() {
         model.persistState()
         model.stop()
+        allowTermination = true
 
         // 先起一个独立 shell 延迟拉起，再退出自己——避免新进程在旧进程
         // 完全退出前启动。open -a 接收的是 .app bundle 路径。

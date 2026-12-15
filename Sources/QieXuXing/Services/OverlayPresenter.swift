@@ -22,6 +22,14 @@ private final class BreakOverlayWindow: NSWindow {
     override func keyDown(with event: NSEvent) {
         // 故意留空：NSWindow/NSResponder 默认 keyDown 会 beep。
     }
+
+    /// Cmd+W 走菜单命令 → performClose(_:)，不经过 keyDown。
+    /// borderless 窗口没有 close button，系统按 Apple 文档会发 alert sound 但不关窗；
+    /// 这里覆盖它直接留空，消除那声无意义的提示音。
+    override func performClose(_ sender: Any?) {}
+
+    /// 兜底：任何路径尝试关窗都不允许（遮罩只能由 OverlayPresenter.hide() 收起）。
+    func windowShouldClose(_ sender: NSWindow) -> Bool { false }
 }
 
 @MainActor

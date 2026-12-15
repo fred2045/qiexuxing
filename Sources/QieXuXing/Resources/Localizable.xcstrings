@@ -241,6 +241,12 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息 %lld 分鐘 · 離開螢幕" } }
       }
     },
+    "休息中，暂不能退出" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Resting — can't quit yet" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息中，暫不能退出" } }
+      }
+    },
     "%lld 秒后进入休息" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Break starts in %lld s" } },

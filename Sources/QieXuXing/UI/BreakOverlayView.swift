@@ -63,6 +63,16 @@ struct BreakOverlayView: View {
                 .foregroundStyle(.tertiary)
                 .padding(20 * scale)
             }
+            // 休息期按 Cmd+Q 被拒时的短暂提示，居中偏下，2 秒后自动消失。
+            .overlay(alignment: .bottom) {
+                if model.showTerminationHint {
+                    Text("休息中，暂不能退出")
+                        .font(.system(size: 15 * scale, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 60 * scale)
+                        .transition(.opacity)
+                }
+            }
         }
     }
 

@@ -53,6 +53,20 @@ final class AppModel: ObservableObject {
     /// 工作区间与时段强制各有预告窗口，统一在这里派生，UI 只看这一个值。
     @Published private(set) var prebreak: PrebreakNotice?
 
+    /// 休息期尝试 Cmd+Q 被拒时的短暂提示（2 秒后自动消失）。
+    @Published private(set) var showTerminationHint = false
+    private var terminationHintWork: DispatchWorkItem?
+
+    func flashTerminationHint() {
+        terminationHintWork?.cancel()
+        showTerminationHint = true
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in self?.showTerminationHint = false }
+        }
+        terminationHintWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
     init(config: BreakConfig = AppModel.loadConfig(), idleMonitor: IdleProviding = IdleMonitor()) {
         self.config = config
         self.idleMonitor = idleMonitor
