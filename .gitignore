@@ -1,5 +1,10 @@
-# Design docs（设计文档，不进 git）
-design/
+# Design docs（设计文档，不进 git）；icons 例外——构建脚本与运行时依赖它们
+design/*
+!design/icons/
+
+# 图标中间产物（可由 SVG 重新生成，无需进 git）
+design/icons/AppIcon.iconset/
+design/icons/app-icon-1024.png
 
 # macOS
 .DS_Store
