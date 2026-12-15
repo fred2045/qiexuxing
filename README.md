@@ -1,5 +1,7 @@
 # 且徐行 (QieXuXing) · Slow down. Walk on.
 
+> 防工作上头的 macOS 休息提醒，完全离线，只在真正连续工作后提醒。
+
 A native, fully offline macOS menu-bar app that watches your keyboard and mouse, and — only when you have *truly* been working non-stop — covers every screen with a full-screen overlay and asks you to take a break.
 
 > "莫听穿林打叶声，何妨吟啸且徐行" — *Su Shi, «Ding Feng Bo»*
