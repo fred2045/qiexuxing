@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         Diagnostics.lifecycle.notice("applicationDidFinishLaunching bundle=\(Bundle.main.bundlePath, privacy: .public)")
         // 菜单栏 app：隐藏 Dock 图标（LSUIElement 已在 Info.plist 配置，这里兜底）。
         NSApp.setActivationPolicy(.accessory)
+        // 纯 AppKit 入口没有 SwiftUI 自动生成的菜单，必须自己装一份：
+        // 至少要有「退出 ⌘Q」让 applicationShouldTerminate 能拦截，
+        // 以及「编辑」菜单让设置页里的输入框支持 ⌘C/⌘V/⌘A。
+        setupMainMenu()
         AppearanceManager.apply(AppearanceManager.current())
         setupStatusBar()
 
@@ -59,6 +63,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in self?.isSystemPoweringOff = true }
         }
+    }
+
+    /// 纯 AppKit 入口的隐藏主菜单（LSUIElement 不显示菜单栏，但快捷键依赖菜单项）。
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 应用菜单：退出 ⌘Q（走 NSApp.terminate → applicationShouldTerminate 拦截逻辑）。
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(
+            withTitle: String(localized: "退出且徐行"),
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenuItem.submenu = appMenu
+
+        // 编辑菜单：让设置页的备注输入框支持标准文本快捷键。
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: String(localized: "编辑"))
+        editMenu.addItem(withTitle: String(localized: "撤销"), action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: String(localized: "重做"), action: Selector(("redo:")), keyEquivalent: "Z")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: String(localized: "剪切"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: String(localized: "拷贝"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: String(localized: "粘贴"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: String(localized: "全选"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+
+        NSApp.mainMenu = mainMenu
     }
 
     private func setupStatusBar() {
@@ -106,6 +141,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// 点击状态栏图标：弹出承载 MenuBarView 的 NSPopover（替代 MenuBarExtra 的下拉面板）。
     @objc private func toggleMenu() {
         guard let button = statusItem?.button else { return }
+        // 休息期不允许打开面板：面板里的「退出/设置」会绕过强制休息。
+        // 遮罩不盖菜单栏（要露出系统时钟），所以这里必须自己挡住。
+        switch coordinator.model.state.phase {
+        case .resting, .restCompleted:
+            Diagnostics.lifecycle.notice("休息期拦截菜单栏面板 phase=\(String(describing: self.coordinator.model.state.phase), privacy: .public)")
+            coordinator.showTerminationBlockedHint()
+            return
+        case .working:
+            break
+        }
         if popover?.isShown == true {
             closePopover()
             return
@@ -241,6 +286,13 @@ final class AppCoordinator: ObservableObject {
     // MARK: 设置窗口（手动管理，避免启动时自动弹出）
 
     func openSettings() {
+        switch model.state.phase {
+        case .resting, .restCompleted:
+            showTerminationBlockedHint()
+            return
+        case .working:
+            break
+        }
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 560, height: 660),
@@ -259,6 +311,14 @@ final class AppCoordinator: ObservableObject {
     }
 
     func quit() {
+        // 菜单栏的「退出」不能绕过休息期拦截，和 Cmd+Q 同一套规则。
+        switch model.state.phase {
+        case .resting, .restCompleted:
+            showTerminationBlockedHint()
+            return
+        case .working:
+            break
+        }
         Diagnostics.lifecycle.notice("用户退出 → {\(Diagnostics.summary(self.model.state), privacy: .public)}")
         model.persistState()
         model.stop()
@@ -290,18 +350,20 @@ final class AppCoordinator: ObservableObject {
 
 // MARK: - App 入口
 
+/// 纯 AppKit 入口。
+///
+/// 之前用 SwiftUI `App` + 空 `Settings { EmptyView() }` 只是为满足 SwiftUI
+/// 必须声明 Scene 的要求，但空 Settings 是唯一 scene 时会被系统在启动时自动
+/// 弹成一个空白设置窗口（标题“且徐行”设置），移除 ⌘, 命令也拦不住。
+/// 改用 AppKit 生命周期后不再有这个占位窗口，状态栏/遮罩/设置窗口全部照旧由
+/// AppDelegate + AppCoordinator 手动管理。
 @main
-struct QieXuXingApp: App {
-    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-
-    var body: some Scene {
-        // 状态栏由 AppDelegate 用 NSStatusItem 完全接管；MenuBarExtra 已弃用。
-        // 提供一个空 Settings scene 满足 SwiftUI App 必须有 Scene 的要求（LSUIElement 下不可见）。
-        // 真实设置窗口由 AppCoordinator 手动管理（菜单栏「设置」入口），不要走这个空壳。
-        // 必须同时去掉系统默认的「设置…」(⌘,) 命令，否则误按 ⌘, 会弹出没有内容的空白窗口。
-        Settings { EmptyView() }
-            .commands {
-                CommandGroup(replacing: .appSettings) {}
-            }
+enum QieXuXingApp {
+    @MainActor
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
     }
 }

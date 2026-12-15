@@ -159,19 +159,22 @@ struct BreakOverlayView: View {
                         .disabled(!state.buttonsEnabled)
                     }
                 } else if state.postponeRemaining > 0 {
+                    // 时段强制充值换来的 1 次推迟没有"第几次/共几次"的额度语义，
+                    // 只显示时长（"推迟 5 分钟"），不再带多余的 1/1。
                     let fromRecharge = state.trigger == .schedule && state.postponeFromRecharge
                     let minutes = (fromRecharge ? config.scheduleRechargePostponeSeconds
                                                  : config.friction(for: state.trigger).postponeDurationSeconds) / 60
-                    let limit = fromRecharge ? 1 : config.friction(for: state.trigger).postponeLimit
                     Button {
                         model.postpone()
                     } label: {
-                        Text(String(
-                            format: String(localized: "推迟 %lld 分钟  %lld/%lld"),
-                            Int64(minutes),
-                            Int64(state.postponeRemaining),
-                            Int64(limit)
-                        ))
+                        Text(fromRecharge
+                            ? String(format: String(localized: "推迟 %lld 分钟"), Int64(minutes))
+                            : String(
+                                format: String(localized: "推迟 %lld 分钟  %lld/%lld"),
+                                Int64(minutes),
+                                Int64(state.postponeRemaining),
+                                Int64(config.friction(for: state.trigger).postponeLimit)
+                            ))
                         .frame(minWidth: 180 * scale)
                     }
                     .buttonStyle(.borderedProminent)

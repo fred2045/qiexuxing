@@ -98,7 +98,10 @@ final class OverlayPresenter {
             defer: false
         )
         window.level = .screenSaver
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        // .stationary：不受 Exposé / Mission Control / 显示桌面影响，保持可见且不动。
+        // 默认非普通窗口会按 transient 处理——会被 Exposé 隐藏，多指外划（显示桌面）
+        // 就能把遮罩移开绕过强提醒。
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         window.isOpaque = true
         window.backgroundColor = .windowBackgroundColor
         window.hasShadow = false

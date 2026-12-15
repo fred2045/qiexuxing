@@ -55,6 +55,54 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "結束" } }
       }
     },
+    "退出且徐行" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Quit QieXuXing" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "結束且徐行" } }
+      }
+    },
+    "编辑" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "編輯" } }
+      }
+    },
+    "撤销" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Undo" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "還原" } }
+      }
+    },
+    "重做" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Redo" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "重做" } }
+      }
+    },
+    "剪切" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Cut" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "剪下" } }
+      }
+    },
+    "拷贝" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Copy" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "拷貝" } }
+      }
+    },
+    "粘贴" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Paste" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "貼上" } }
+      }
+    },
+    "全选" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Select All" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "全選" } }
+      }
+    },
     "时间" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Timing" } },
@@ -383,6 +431,12 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld min %lld s" } },
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 分 %lld 秒" } }
+      }
+    },
+    "推迟 %lld 分钟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone %lld min" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲 %lld 分鐘" } }
       }
     },
     "推迟 %lld 分钟  %lld/%lld" : {
