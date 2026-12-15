@@ -253,6 +253,18 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "休息 %lld 分鐘 · 到點全螢幕遮罩" } }
       }
     },
+    "距时段休息还有 %lld 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Scheduled break in %lld s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "距時段休息還有 %lld 秒" } }
+      }
+    },
+    "到 %@ 结束 · 到点全屏遮罩" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Until %@ · full-screen overlay when due" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "到 %@ 結束 · 到點全螢幕遮罩" } }
+      }
+    },
     "时段内休息 · 到 %@ 结束" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Scheduled break · until %@" } },

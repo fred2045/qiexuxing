@@ -154,10 +154,11 @@ final class AppCoordinator: ObservableObject {
     private var toastCancellable: AnyCancellable?
 
     init() {
-        // 提前提醒窗口（默认最后 30 秒）→ 左下角预告卡片。
-        // 用 isApproachingBreak 的边沿驱动，removeDuplicates 避免每秒重复 show/hide。
-        toastCancellable = model.$state
-            .map(\.isApproachingBreak)
+        // 提前提醒窗口（工作区间最后 30 秒 / 时段开始前 30 秒）→ 左下角预告卡片。
+        // 用 prebreak 是否为 nil 的边沿驱动，removeDuplicates 避免每秒重复 show/hide；
+        // 卡片内每秒变化的秒数由 @ObservedObject 直接读 model.prebreak 刷新。
+        toastCancellable = model.$prebreak
+            .map { $0 != nil }
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .sink { [weak self] approaching in
@@ -194,6 +195,12 @@ final class AppCoordinator: ObservableObject {
         // 心跳必须在 App 启动时就跑，不能挂在菜单面板的 .task 上——
         // MenuBarExtra 的 content 是懒创建的，面板没打开过时定时器根本不存在。
         model.start()
+
+        // 临时预览开关：open -a QieXuXing --args --preview-toast
+        // 启动后强制显示一张示例预告卡片 12 秒，便于现场检查外观，不写任何状态。
+        if CommandLine.arguments.contains("--preview-toast") {
+            model.previewToast()
+        }
     }
 
     // MARK: 设置窗口（手动管理，避免启动时自动弹出）

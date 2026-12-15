@@ -3,6 +3,17 @@ import Combine
 import Foundation
 import QieXuXingCore
 
+/// 左下角预告卡片的统一内容。工作区间与时段强制共用一张卡片，只按 trigger 切文案。
+struct PrebreakNotice: Equatable {
+    var trigger: BreakTrigger
+    /// 距休息/时段开始的秒数。
+    var seconds: Int
+    /// 工作区间：休息时长（秒）。
+    var restSeconds: Int
+    /// 时段强制：时段结束时刻（HH:mm）。
+    var endTimeText: String
+}
+
 /// 应用胶水层：持有状态机与系统服务，驱动定时器，把状态桥接给 SwiftUI。
 ///
 /// 职责：
@@ -35,6 +46,18 @@ final class AppModel: ObservableObject {
 
     /// 阶段变化回调，供 App 入口驱动全屏遮罩显示/隐藏。
     var onPhaseChanged: ((BreakPhase) -> Void)?
+
+    /// 左下角预告卡片内容；nil = 不显示。
+    /// 工作区间与时段强制各有预告窗口，统一在这里派生，UI 只看这一个值。
+    @Published private(set) var prebreak: PrebreakNotice?
+
+    /// 临时预览：在此刻之前强制显示一张示例预告卡片，用于启动参数 --preview-toast
+    /// 现场检查外观。到点后自动撤销，回到正常派生逻辑。
+    private var previewUntil: Date?
+    func previewToast(duration: TimeInterval = 12) {
+        previewUntil = Date().addingTimeInterval(duration)
+        updatePrebreak(at: Date())
+    }
 
     init(config: BreakConfig = AppModel.loadConfig(), idleMonitor: IdleProviding = IdleMonitor()) {
         self.config = config
@@ -110,11 +133,16 @@ final class AppModel: ObservableObject {
     func start() {
         guard timer == nil else { return }
         lastTickDate = Date()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        // 必须注册到 .common 而非默认 .default：遮罩窗口成为 key window 后，
+        // run loop 会切到 .eventTracking / .modalPanel 等模式，.default 模式的
+        // Timer 不再触发 → 状态栏倒计时与系统时钟一起冻结，点一下才恢复（实机 bug）。
+        let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.tick()
             }
         }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     func stop() {
@@ -151,6 +179,81 @@ final class AppModel: ObservableObject {
         if config.scheduleEnabled && state.trigger != .schedule {
             checkSchedule(at: now)
         }
+
+        updatePrebreak(at: now)
+    }
+
+    /// 派生左下角预告卡片内容。两条路径共用一张卡片：
+    /// - 工作区间：用状态机现成的 isApproachingBreak（phase=.working 且剩余 ≤ 提前量）。
+    /// - 时段强制：时段是到点直接触发、没有"倒计时"，所以在 App 层单独算
+    ///   "距下一个尚未触发的时段开始"的秒数，落在提前量窗口内就预告。
+    /// 已经在休息/完成态、或正处时段 episode（含推迟）时不预告——遮罩已经在场。
+    private func updatePrebreak(at now: Date) {
+        // 临时预览覆盖：--preview-toast 启动时显示示例卡片，到点自动撤销。
+        if let until = previewUntil {
+            if now < until {
+                let notice = PrebreakNotice(
+                    trigger: .workInterval, seconds: 30,
+                    restSeconds: config.restDurationSeconds, endTimeText: ""
+                )
+                if prebreak != notice { prebreak = notice }
+                return
+            }
+            previewUntil = nil
+        }
+
+        guard state.phase == .working, state.trigger != .schedule else {
+            if prebreak != nil { prebreak = nil }
+            return
+        }
+
+        if state.isApproachingBreak {
+            let notice = PrebreakNotice(
+                trigger: .workInterval,
+                seconds: state.secondsUntilBreak,
+                restSeconds: config.restDurationSeconds,
+                endTimeText: ""
+            )
+            if prebreak != notice { prebreak = notice }
+            return
+        }
+
+        if config.scheduleEnabled {
+            let lead = config.warningLeadSeconds
+            var best: (seconds: Int, window: TimeWindow)?
+            for window in config.scheduleWindows where window.isEnabled {
+                // 今天已触发过的窗口不再预告（当天每窗口只触发一次）。
+                if triggeredWindowsToday.contains(window.id) { continue }
+                let start = Self.scheduleStartDate(window: window, from: now)
+                let seconds = Int(start.timeIntervalSince(now).rounded(.up))
+                guard seconds > 0, seconds <= lead else { continue }
+                if best == nil || seconds < best!.seconds {
+                    best = (seconds, window)
+                }
+            }
+            if let best {
+                let notice = PrebreakNotice(
+                    trigger: .schedule,
+                    seconds: best.seconds,
+                    restSeconds: 0,
+                    endTimeText: best.window.endText
+                )
+                if prebreak != notice { prebreak = notice }
+                return
+            }
+        }
+
+        if prebreak != nil { prebreak = nil }
+    }
+
+    /// 距 now 最近的下一次时段开始时刻（今天已过则取明天）。
+    nonisolated private static func scheduleStartDate(window: TimeWindow, from now: Date) -> Date {
+        let cal = Calendar.current
+        var start = cal.date(bySettingHour: window.startHour, minute: window.startMinute, second: 0, of: now) ?? now
+        if start <= now {
+            start = cal.date(byAdding: .day, value: 1, to: start) ?? start
+        }
+        return start
     }
 
     // MARK: - 命令转发
