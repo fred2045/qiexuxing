@@ -23,6 +23,18 @@ struct PreBreakToastView: View {
                 Text(leadText(notice))
                     .font(MonoFont.system(size: 20, weight: .semibold))
 
+                // 预告窗口进度：剩余越少条越短，一眼看出还有多久弹遮罩。
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(Color.primary.opacity(0.12))
+                        Capsule()
+                            .fill(Color.primary.opacity(0.72))
+                            .frame(width: geo.size.width * progress(notice))
+                    }
+                }
+                .frame(height: 5)
+
                 Text(detailText(notice))
                     .font(.system(size: 13))
                     .foregroundStyle(.secondary)
@@ -36,6 +48,12 @@ struct PreBreakToastView: View {
             RoundedRectangle(cornerRadius: 12)
                 .stroke(.separator.opacity(0.5), lineWidth: 0.5)
         }
+    }
+
+    /// 预告窗口的剩余比例（0...1），驱动进度条长度。
+    private func progress(_ notice: PrebreakNotice) -> CGFloat {
+        guard notice.totalSeconds > 0 else { return 0 }
+        return min(1, max(0, CGFloat(notice.seconds) / CGFloat(notice.totalSeconds)))
     }
 
     /// 主行：时段预告为"距时段休息还有 N 秒"，工作区间为"N 秒后进入休息"。

@@ -6,8 +6,10 @@ import QieXuXingCore
 /// 左下角预告卡片的统一内容。工作区间与时段强制共用一张卡片，只按 trigger 切文案。
 struct PrebreakNotice: Equatable {
     var trigger: BreakTrigger
-    /// 距休息/时段开始的秒数。
+    /// 距休息/时段开始的秒数（每秒递减）。
     var seconds: Int
+    /// 预告窗口总时长（秒），进度条的分母：seconds / totalSeconds。
+    var totalSeconds: Int
     /// 工作区间：休息时长（秒）。
     var restSeconds: Int
     /// 时段强制：时段结束时刻（HH:mm）。
@@ -54,8 +56,11 @@ final class AppModel: ObservableObject {
     /// 临时预览：在此刻之前强制显示一张示例预告卡片，用于启动参数 --preview-toast
     /// 现场检查外观。到点后自动撤销，回到正常派生逻辑。
     private var previewUntil: Date?
+    /// 预览时长，兼作预览卡片进度条的分母。
+    private var previewTotalSeconds: Int = 12
     func previewToast(duration: TimeInterval = 12) {
         previewUntil = Date().addingTimeInterval(duration)
+        previewTotalSeconds = max(1, Int(duration.rounded()))
         updatePrebreak(at: Date())
     }
 
@@ -192,8 +197,10 @@ final class AppModel: ObservableObject {
         // 临时预览覆盖：--preview-toast 启动时显示示例卡片，到点自动撤销。
         if let until = previewUntil {
             if now < until {
+                let remain = max(0, Int(until.timeIntervalSince(now).rounded(.up)))
                 let notice = PrebreakNotice(
-                    trigger: .workInterval, seconds: 30,
+                    trigger: .workInterval, seconds: remain,
+                    totalSeconds: previewTotalSeconds,
                     restSeconds: config.restDurationSeconds, endTimeText: ""
                 )
                 if prebreak != notice { prebreak = notice }
@@ -211,6 +218,7 @@ final class AppModel: ObservableObject {
             let notice = PrebreakNotice(
                 trigger: .workInterval,
                 seconds: state.secondsUntilBreak,
+                totalSeconds: config.warningLeadSeconds,
                 restSeconds: config.restDurationSeconds,
                 endTimeText: ""
             )
@@ -235,6 +243,7 @@ final class AppModel: ObservableObject {
                 let notice = PrebreakNotice(
                     trigger: .schedule,
                     seconds: best.seconds,
+                    totalSeconds: lead,
                     restSeconds: 0,
                     endTimeText: best.window.endText
                 )
