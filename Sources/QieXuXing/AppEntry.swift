@@ -196,10 +196,16 @@ final class AppCoordinator: ObservableObject {
         // MenuBarExtra 的 content 是懒创建的，面板没打开过时定时器根本不存在。
         model.start()
 
-        // 临时预览开关：open -a QieXuXing --args --preview-toast
-        // 启动后强制显示一张示例预告卡片 12 秒，便于现场检查外观，不写任何状态。
-        if CommandLine.arguments.contains("--preview-toast") {
-            model.previewToast()
+        // 临时预览开关：启动前 touch /tmp/qiexu_preview_token，App 启动后检测并消费。
+        // 用哨兵文件而非 CommandLine.arguments：`open -a <app> --args xxx` 经 LaunchServices
+        // 启动时参数不进 CommandLine（实机两次预览都没触发），哨兵文件最可靠。
+        // 延后到启动完成后触发：init 阶段 run loop 未稳，@Published 主线程订阅会丢边沿。
+        let token = "/tmp/qiexu_preview_token"
+        if FileManager.default.fileExists(atPath: token) {
+            try? FileManager.default.removeItem(atPath: token)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.model.previewToast()
+            }
         }
     }
 

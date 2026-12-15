@@ -358,3 +358,4 @@ final class AppModel: ObservableObject {
 
     func saveConfig() { persistConfig() }
 }
+

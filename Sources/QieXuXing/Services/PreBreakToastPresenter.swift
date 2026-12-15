@@ -49,10 +49,9 @@ final class PreBreakToastPresenter {
         }
 
         panel.orderFront(nil)   // 不用 makeKey：绝不抢当前 App 的焦点
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            panel.animator().alphaValue = 1
-        }
+        // 直接置 1：启动早期 run loop 尚未稳定时 animator() 动画可能不执行，
+        // 若只靠动画会把窗口永久留在 alpha=0（完全看不见）。预告卡片以可靠显示优先。
+        panel.alphaValue = 1
     }
 
     func hide() {
@@ -69,3 +68,4 @@ final class PreBreakToastPresenter {
         })
     }
 }
+
