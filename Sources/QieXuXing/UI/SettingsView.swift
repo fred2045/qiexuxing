@@ -261,7 +261,9 @@ private struct LaunchAtLoginToggle: View {
                     } else {
                         try SMAppService.mainApp.unregister()
                     }
+                    Diagnostics.lifecycle.notice("登录时启动已切换 enabled=\(newValue, privacy: .public)")
                 } catch {
+                    Diagnostics.lifecycle.error("登录时启动切换失败 enabled=\(newValue, privacy: .public) error=\(String(describing: error), privacy: .public)")
                     enabled = !newValue  // 回滚
                 }
             }

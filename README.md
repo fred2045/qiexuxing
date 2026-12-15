@@ -147,5 +147,14 @@ Yes — the overlay joins every Space including full-screen ones.
 **Does it upload my data?**
 No. Fully offline, all local.
 
+**Something looks wrong — where are the logs?**
+It uses macOS Unified Logging, no custom log files. In Terminal:
+
+```bash
+/usr/bin/log show --last 1h --predicate 'subsystem == "dev.fred.qiexuxing"' --info
+```
+
+Key events (launch, config load, phase/trigger changes, schedule triggers, postpone/skip, wake calibration, errors) are logged there. Please include relevant lines when reporting an issue.
+
 **Is it free?**
 Yes, open source (MIT).

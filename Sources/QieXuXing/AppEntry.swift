@@ -28,17 +28,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Cmd+Q 拦截：休息期（含完成态）拒绝退出，保护强制休息与状态快照。
     /// 系统关机/注销、以及 App 自己发起的 quit/restart 不受此限。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if isSystemPoweringOff || coordinator.allowTermination { return .terminateNow }
+        if isSystemPoweringOff {
+            Diagnostics.lifecycle.notice("系统关机/注销，放行退出")
+            return .terminateNow
+        }
+        if coordinator.allowTermination {
+            Diagnostics.lifecycle.notice("App 主动退出/重启，放行")
+            return .terminateNow
+        }
         switch coordinator.model.state.phase {
         case .resting, .restCompleted:
+            Diagnostics.lifecycle.notice("休息期拦截 Cmd+Q phase=\(String(describing: self.coordinator.model.state.phase), privacy: .public)")
             coordinator.showTerminationBlockedHint()
             return .terminateCancel
         case .working:
+            Diagnostics.lifecycle.notice("工作态允许退出")
             return .terminateNow
         }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Diagnostics.lifecycle.notice("applicationDidFinishLaunching bundle=\(Bundle.main.bundlePath, privacy: .public)")
         // 菜单栏 app：隐藏 Dock 图标（LSUIElement 已在 Info.plist 配置，这里兜底）。
         NSApp.setActivationPolicy(.accessory)
         AppearanceManager.apply(AppearanceManager.current())
@@ -249,6 +259,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func quit() {
+        Diagnostics.lifecycle.notice("用户退出 → {\(Diagnostics.summary(self.model.state), privacy: .public)}")
         model.persistState()
         model.stop()
         allowTermination = true
@@ -257,6 +268,7 @@ final class AppCoordinator: ObservableObject {
 
     /// 切换语言等需要重启的场景：先落盘进度，再退出并拉起新进程。
     func restart() {
+        Diagnostics.lifecycle.notice("请求重启应用（语言切换等）")
         model.persistState()
         model.stop()
         allowTermination = true
@@ -266,7 +278,11 @@ final class AppCoordinator: ObservableObject {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/sh")
         task.arguments = ["-c", "sleep 1; open -a \"$1\"", "sh", Bundle.main.bundleURL.path]
-        try? task.run()
+        do {
+            try task.run()
+        } catch {
+            Diagnostics.lifecycle.error("重启拉起失败 error=\(String(describing: error), privacy: .public)")
+        }
 
         NSApp.terminate(nil)
     }

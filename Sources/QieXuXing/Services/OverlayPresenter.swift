@@ -46,6 +46,7 @@ final class OverlayPresenter {
         let screens = NSScreen.screens
         // 极端情况：没有任何屏幕（几乎不可能），退化为一个主屏幕。
         guard !screens.isEmpty else {
+            Diagnostics.ui.error("遮罩显示：NSScreen.screens 为空，退化为单主屏窗口")
             let frame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
             createWindow(on: Self.overlayFrame(from: frame, screen: NSScreen.main), content: content)
             return
@@ -56,6 +57,8 @@ final class OverlayPresenter {
             createWindow(on: Self.overlayFrame(from: screen.frame, screen: screen), content: content)
         }
 
+        Diagnostics.ui.notice("遮罩显示 screens=\(screens.count, privacy: .public) windows=\(self.windows.count, privacy: .public)")
+
         NSApp.activate(ignoringOtherApps: true)
         for window in windows {
             window.makeKeyAndOrderFront(nil)
@@ -64,7 +67,11 @@ final class OverlayPresenter {
 
     /// 隐藏遮罩。
     func hide() {
+        let count = windows.count
         closeAll()
+        if count > 0 {
+            Diagnostics.ui.notice("遮罩隐藏 windows=\(count, privacy: .public)")
+        }
     }
 
     /// 把屏幕 frame 裁掉顶部菜单栏那一条，得到遮罩实际覆盖区域。

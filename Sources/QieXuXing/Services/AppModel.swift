@@ -71,12 +71,16 @@ final class AppModel: ObservableObject {
         self.config = config
         self.idleMonitor = idleMonitor
         // 有快照则延续进度（如切换语言重启），否则全新开始。
-        if let snapshot = AppModel.loadState() {
+        let restored = AppModel.loadState()
+        if let snapshot = restored {
             self.engine = BreakEngine(config: config, restoring: snapshot)
         } else {
             self.engine = BreakEngine(config: config)
         }
         self.state = engine.state
+        Diagnostics.lifecycle.notice(
+            "启动 version=\(Diagnostics.appVersion, privacy: .public) restored=\(restored != nil, privacy: .public) config={\(Diagnostics.summary(config), privacy: .public)} state={\(Diagnostics.summary(self.state), privacy: .public)}"
+        )
         bindEngine()
         observeSleepWake()
     }
@@ -88,11 +92,13 @@ final class AppModel: ObservableObject {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                Diagnostics.lifecycle.notice("系统唤醒")
                 self?.recalibrateAfterWake()
             }
         }
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
+                Diagnostics.lifecycle.notice("系统休眠，落盘当前状态 {\(Diagnostics.summary(self?.state ?? BreakState()), privacy: .public)}")
                 self?.persistState()   // 休眠前落盘，避免丢进度
             }
         }
@@ -104,13 +110,18 @@ final class AppModel: ObservableObject {
         let elapsed = lastTickDate.map { now.timeIntervalSince($0) } ?? 1.0
         lastTickDate = now
         let idle = idleMonitor.currentIdleSeconds()
+        Diagnostics.lifecycle.notice(
+            "唤醒校准 elapsed=\(Int(elapsed), privacy: .public)s idle=\(Int(idle), privacy: .public)s phaseBefore=\(String(describing: self.state.phase), privacy: .public)"
+        )
 
         if state.phase == .restCompleted && idle < returnIdleThreshold {
             engine.handle(.userActivityDetected)
+            Diagnostics.lifecycle.notice("唤醒后检测到键鼠活动，结束完成态 → {\(Diagnostics.summary(self.state), privacy: .public)}")
             return
         }
         engine.handle(.tick(elapsed: elapsed, idleSeconds: idle))
         persistState()
+        Diagnostics.lifecycle.notice("唤醒校准完成 → {\(Diagnostics.summary(self.state), privacy: .public)}")
 
         // 唤醒后也立即重判时段：若当前已落入某时段（且尚未触发过），立刻触发。
         // 放宽到所有非"时段强制中"的状态：工作态、工作区间休息中（遮罩显示中）
@@ -125,9 +136,21 @@ final class AppModel: ObservableObject {
         engine.onStateChange = { [weak self] newState in
             Task { @MainActor in
                 guard let self else { return }
-                let oldPhase = self.state.phase
+                let oldState = self.state
                 self.state = newState
-                if newState.phase != oldPhase {
+                // 仅在关键语义变化时记日志：阶段、触发来源、充能完成。
+                // 每秒递减的倒计时不记录，避免刷屏。
+                let phaseChanged = newState.phase != oldState.phase
+                let triggerChanged = newState.trigger != oldState.trigger
+                let rechargeFinished = oldState.postponeRechargeRemainingSeconds > 0
+                    && newState.postponeRechargeRemainingSeconds == 0
+                if phaseChanged || triggerChanged || rechargeFinished {
+                    let reason = rechargeFinished ? "rechargeFinished" : (phaseChanged ? "phase" : "trigger")
+                    Diagnostics.state.notice(
+                        "状态变化[\(reason, privacy: .public)] old={\(Diagnostics.summary(oldState), privacy: .public)} new={\(Diagnostics.summary(newState), privacy: .public)}"
+                    )
+                }
+                if phaseChanged {
                     self.onPhaseChanged?(newState.phase)
                     // 阶段切换是关键节点，立即落盘。
                     self.persistState()
@@ -167,6 +190,12 @@ final class AppModel: ObservableObject {
         lastTickDate = now
 
         let idle = idleMonitor.currentIdleSeconds()
+        // 正常每秒一拍；明显超过 5 秒说明定时器被阻塞/卡顿（非系统休眠，休眠走唤醒校准）。
+        if elapsed > 5 {
+            Diagnostics.lifecycle.notice(
+                "tick 间隔异常 elapsed=\(Int(elapsed), privacy: .public)s idle=\(Int(idle), privacy: .public)s state={\(Diagnostics.summary(self.state), privacy: .public)}"
+            )
+        }
 
         // 完成态：检测到键鼠活动 → 结束休息，进入下一轮工作。
         //（resting 阶段不检测，由状态机保证倒计时确定性）
@@ -255,8 +284,23 @@ final class AppModel: ObservableObject {
 
     // MARK: - 命令转发
 
-    func postpone() { engine.handle(.postpone); persistState() }
-    func skip() { engine.handle(.skip); persistState() }
+    func postpone() {
+        let before = state
+        engine.handle(.postpone)
+        persistState()
+        Diagnostics.state.notice(
+            "命令 postpone before={\(Diagnostics.summary(before), privacy: .public)} after={\(Diagnostics.summary(self.state), privacy: .public)}"
+        )
+    }
+
+    func skip() {
+        let before = state
+        engine.handle(.skip)
+        persistState()
+        Diagnostics.state.notice(
+            "命令 skip before={\(Diagnostics.summary(before), privacy: .public)} after={\(Diagnostics.summary(self.state), privacy: .public)}"
+        )
+    }
 
     /// 配置变更后原地更新状态机：保留当前工作/休息进度。
     ///
@@ -265,8 +309,15 @@ final class AppModel: ObservableObject {
     /// 值根本没变时连 updateConfig 都跳过。
     func applyConfig() {
         saveConfig()
-        guard engine.config != config else { return }
+        guard engine.config != config else {
+            Diagnostics.persistence.notice("配置未变化，跳过更新")
+            return
+        }
+        let old = engine.config
         engine.updateConfig(config)
+        Diagnostics.persistence.notice(
+            "配置已更新 before={\(Diagnostics.summary(old), privacy: .public)} after={\(Diagnostics.summary(self.config), privacy: .public)} state={\(Diagnostics.summary(self.state), privacy: .public)}"
+        )
     }
 
     // MARK: - 时段强制
@@ -291,6 +342,8 @@ final class AppModel: ObservableObject {
             // triggerSchedule 内部对已是 .schedule 的态有 guard，不会重复重置
             // 正在进行的倒计时/推迟。外层调用点也已保证 trigger != .schedule。
             if !triggeredWindowsToday.contains(window.id) || state.trigger != .schedule {
+                // 今天已经触发过该窗口、但引擎已不在时段态：属于自愈重入。
+                let rearming = triggeredWindowsToday.contains(window.id)
                 triggeredWindowsToday.insert(window.id)
                 // 计算距时段结束的剩余秒数（处理跨零点：结束时间可能在次日）。
                 let remaining = Self.secondsUntilWindowEnd(window: window, date: date)
@@ -298,6 +351,9 @@ final class AppModel: ObservableObject {
                 let deadline = Self.windowEndDate(window: window, date: date)
                 // 结束时刻展示文本（HH:mm），供遮罩显示"到 X 结束"锚点。
                 let endText = String(format: "%02d:%02d", window.endHour, window.endMinute)
+                Diagnostics.schedule.notice(
+                    "触发时段 window=\(window.label.isEmpty ? "(未命名)" : window.label, privacy: .public) range=\(window.startText, privacy: .public)-\(window.endText, privacy: .public) remaining=\(remaining, privacy: .public)s deadline=\(deadline, privacy: .public) rearm=\(rearming, privacy: .public) triggerBefore=\(String(describing: self.state.trigger), privacy: .public)"
+                )
                 engine.handle(.triggerSchedule(remainingSeconds: remaining, endTimeText: endText, deadline: deadline))
                 break  // 一次只触发一个窗口
             }
@@ -331,32 +387,58 @@ final class AppModel: ObservableObject {
     nonisolated private static let stateKey = "qiexuxing.state.v1"
 
     nonisolated static func loadState() -> BreakState? {
-        guard let data = UserDefaults.standard.data(forKey: stateKey),
-              let decoded = try? JSONDecoder().decode(BreakState.self, from: data) else {
+        guard let data = UserDefaults.standard.data(forKey: stateKey) else {
+            Diagnostics.persistence.notice("state: 无快照，全新开始")
             return nil
         }
-        return decoded
+        do {
+            let state = try JSONDecoder().decode(BreakState.self, from: data)
+            Diagnostics.persistence.notice("state: 已恢复 {\(Diagnostics.summary(state), privacy: .public)}")
+            return state
+        } catch {
+            Diagnostics.persistence.error("state: 解码失败，丢弃快照全新开始 error=\(String(describing: error), privacy: .public)")
+            return nil
+        }
     }
 
     /// 重启前可由协调器显式调用，确保最后几秒进度不丢。
     func persistState() {
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        UserDefaults.standard.set(data, forKey: Self.stateKey)
+        do {
+            let data = try JSONEncoder().encode(state)
+            UserDefaults.standard.set(data, forKey: Self.stateKey)
+        } catch {
+            Diagnostics.persistence.error("state: 编码失败，本次未落盘 error=\(String(describing: error), privacy: .public)")
+        }
     }
 
     nonisolated static func loadConfig() -> BreakConfig {
-        guard let data = UserDefaults.standard.data(forKey: configKey),
-              let decoded = try? JSONDecoder().decode(BreakConfig.self, from: data) else {
-            return BreakConfig()
+        guard let data = UserDefaults.standard.data(forKey: configKey) else {
+            let fallback = BreakConfig()
+            Diagnostics.persistence.notice("config: 无快照，使用默认配置 {\(Diagnostics.summary(fallback), privacy: .public)}")
+            return fallback
         }
-        return decoded
+        do {
+            let config = try JSONDecoder().decode(BreakConfig.self, from: data)
+            Diagnostics.persistence.notice("config: 已加载 {\(Diagnostics.summary(config), privacy: .public)}")
+            return config
+        } catch {
+            let fallback = BreakConfig()
+            Diagnostics.persistence.error(
+                "config: 解码失败，回退默认配置（时段强制等设置会失效）error=\(String(describing: error), privacy: .public) fallback={\(Diagnostics.summary(fallback), privacy: .public)}"
+            )
+            return fallback
+        }
     }
 
     /// 仅持久化，不重建状态机。用于时段窗口等不影响当前计时循环的改动，
     /// 避免用户编辑设置时把正在进行的 45 分钟进度清零。
     func persistConfig() {
-        guard let data = try? JSONEncoder().encode(config) else { return }
-        UserDefaults.standard.set(data, forKey: Self.configKey)
+        do {
+            let data = try JSONEncoder().encode(config)
+            UserDefaults.standard.set(data, forKey: Self.configKey)
+        } catch {
+            Diagnostics.persistence.error("config: 编码失败，本次未落盘 error=\(String(describing: error), privacy: .public)")
+        }
     }
 
     func saveConfig() { persistConfig() }
