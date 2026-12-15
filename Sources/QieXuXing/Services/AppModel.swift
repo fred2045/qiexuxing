@@ -284,7 +284,13 @@ final class AppModel: ObservableObject {
 
         for window in config.scheduleWindows where window.isEnabled {
             guard window.contains(hour: hour, minute: minute) else { continue }
-            if !triggeredWindowsToday.contains(window.id) {
+            // 时段是墙钟语义：只要当前时刻落在启用窗口内，就必须处于时段 episode。
+            // 触发门槛从"当天是否触发过"放宽为"引擎是否已不在时段态"——
+            // 一旦时段态因任何原因丢失（旧 bug 现场 / 快照异常 / 睡过但未到结束），
+            // 下一拍立即重新进入，避免永久卡在普通工作区间显示 45:00。
+            // triggerSchedule 内部对已是 .schedule 的态有 guard，不会重复重置
+            // 正在进行的倒计时/推迟。外层调用点也已保证 trigger != .schedule。
+            if !triggeredWindowsToday.contains(window.id) || state.trigger != .schedule {
                 triggeredWindowsToday.insert(window.id)
                 // 计算距时段结束的剩余秒数（处理跨零点：结束时间可能在次日）。
                 let remaining = Self.secondsUntilWindowEnd(window: window, date: date)

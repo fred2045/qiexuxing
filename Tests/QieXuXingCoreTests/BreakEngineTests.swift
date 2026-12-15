@@ -544,6 +544,62 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.phase, .working)
     }
 
+    /// 工作区间推迟期间自然休息仍照常清零（上面那条规则不能被时段例外误伤）。
+    func testNaturalBreakDuringWorkIntervalPostponeStillClears() {
+        let engine = BreakEngine()
+        workUntilBreak(engine)
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.trigger, .workInterval)
+        for _ in 0..<(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        }
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 0,
+                       "工作区间推迟不受时段例外影响，自然休息应清零")
+    }
+
+    /// 时段强制推迟期间长时间离开电脑（AFK 满 naturalBreak）不得作废时段 episode。
+    /// 实机 bug：晚休 21:00 点推迟后离开 7 分钟 → tickIdle 按自然休息调
+    /// resetWorkInterval()，trigger 被打回 workInterval、倒计时跳成 45:00。
+    func testSchedulePostponeLongIdleKeepsScheduleEpisode() {
+        var current = Date(timeIntervalSince1970: 1_700_000_000)
+        let engine = BreakEngine()
+        engine.now = { current }
+        let deadline = current.addingTimeInterval(8 * 3600)
+        engine.handle(.triggerSchedule(remainingSeconds: 8 * 3600, endTimeText: "05:00", deadline: deadline))
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.trigger, .schedule)
+        XCTAssertEqual(engine.state.scheduleDeadline, deadline)
+
+        // 离开 7 分钟，idleSeconds 一路递增超过 afk(90)+naturalBreak(300)。
+        for i in 0..<420 {
+            current = current.addingTimeInterval(1)
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i + 1)))
+        }
+        XCTAssertEqual(engine.state.trigger, .schedule, "时段强制不得被 AFK 作废")
+        XCTAssertNotNil(engine.state.scheduleDeadline, "时段绝对结束时刻必须保留")
+        XCTAssertEqual(engine.state.phase, .working, "仍处于推迟倒计时中")
+    }
+
+    /// 时段强制「休息中」（非推迟）本就不检测 AFK —— 再补一条长时间离开不打断。
+    func testScheduleRestingLongIdleKeepsScheduleEpisode() {
+        var current = Date(timeIntervalSince1970: 1_700_000_000)
+        let engine = BreakEngine()
+        engine.now = { current }
+        let deadline = current.addingTimeInterval(8 * 3600)
+        engine.handle(.triggerSchedule(remainingSeconds: 8 * 3600, endTimeText: "05:00", deadline: deadline))
+
+        for i in 0..<600 {
+            current = current.addingTimeInterval(1)
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i + 1)))
+        }
+        XCTAssertEqual(engine.state.trigger, .schedule, "休息中长时间离开不得作废时段")
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 8 * 3600 - 600)
+    }
+
     // MARK: - 时段强制（更强约束）
 
     /// 禁点时长是全局单一设置：时段强制与工作区间共用用户设置的 buttonDelaySeconds，

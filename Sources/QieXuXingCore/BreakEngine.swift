@@ -206,7 +206,9 @@ public final class BreakEngine {
     /// - Parameter workDelta: 钳制后的秒数，用于工作时长/空闲/碎片累积（合盖不算工作）。
     private func tickWorking(wallDelta: Int, workDelta: Int, idleSeconds: TimeInterval) {
         // 推迟倒计时优先：推迟后从 postponeDuration 递减，归零即重新触发休息。
-        // 这段期间空闲检测照常（自然休息/碎片累积都仍生效）。
+        // 这段期间空闲检测照常（自然休息/碎片累积都仍生效）——但时段强制例外：
+        // 时段是墙钟语义的"到点休息到时段结束"，推迟期间离开电脑本身就是休息，
+        // 不能被自然休息判定作废整个 episode（见 tickIdle 的 guard）。
         if state.postponeCountdownSeconds > 0 || state.postponeDeadline != nil {
             // schedule + 时间大跳变（合盖唤醒）：用 postponeDeadline 绝对重算，
             // 否则正常 tick 用墙钟 delta 递减。
@@ -293,6 +295,14 @@ public final class BreakEngine {
 
     /// 推迟倒计时期间的空闲检测：只处理自然休息清零与碎片累积，不累计工作时长。
     private func tickIdle(workDelta: Int, idleSeconds: TimeInterval) {
+        // 时段强制 episode 不受 AFK 影响：时段是墙钟语义的"到点休息到时段结束"，
+        // 用户在时段里离开电脑（哪怕超过 naturalBreak）本身就是休息，绝不能因此
+        // 调用 resetWorkInterval 作废整个时段、退回 45 分钟工作倒计时。
+        // 实机 bug：晚休 21:00 推迟后离开 7 分钟 → trigger 被打回 workInterval，
+        // 时段消失且当晚不再重触发（App 层 triggeredWindowsToday 仍标记已触发）。
+        // 碎片抵扣对时段无意义（enterResting(.schedule) 不用碎片），故整段跳过。
+        guard state.trigger != .schedule else { return }
+
         let naturalBreak = config.naturalBreakSeconds
         let afkThreshold = TimeInterval(config.afkThresholdSeconds)
 
