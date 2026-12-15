@@ -101,7 +101,7 @@ struct SettingsView: View {
                         Text(LocalizedStringKey(option.label)).tag(option.seconds)
                     }
                 }
-                Text("跳过与推迟互斥；连续工作封顶 90 分钟。")
+                Text(String(format: String(localized: "跳过与推迟互斥；连续工作封顶 %lld 分钟（2 倍工作区间）。"), model.config.maxContinuousWorkSeconds / 60))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

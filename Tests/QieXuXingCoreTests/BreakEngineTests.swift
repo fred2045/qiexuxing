@@ -289,29 +289,48 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.activeSeconds, 0)
     }
 
-    // MARK: - 规则 9：限额 + 封顶 90 分钟
+    // MARK: - 规则 9：限额 + 封顶 = 2 × 工作区间
 
-    func testSkipCapsWorkAt90Minutes() {
+    func testSkipCapsWorkAtTwoIntervals() {
         let engine = BreakEngine()
-        workUntilBreak(engine)                      // 工作 45 分钟，第 1 次触发
+        workUntilBreak(engine)                      // 工作一个区间，第 1 次触发
         passButtonDelay(engine)
         engine.handle(.skip)                        // 跳过（唯一一次）
         XCTAssertEqual(engine.state.phase, .working)
         XCTAssertEqual(engine.state.skipRemaining, 0, "跳过后 skip 归零")
         XCTAssertEqual(engine.state.postponeRemaining, 0, "跳过后 postpone 互斥归零")
 
-        // 再工作一整轮（累计 90 分钟），第 2 次触发
+        // 再工作一整轮（累计 2 × 工作区间），第 2 次触发
         work(engine, seconds: engine.config.workIntervalSeconds)
         XCTAssertEqual(engine.state.phase, .resting)
         passButtonDelay(engine)
         engine.handle(.skip)
         engine.handle(.postpone)
-        XCTAssertEqual(engine.state.phase, .resting, "90 分钟后无出口，必须休息")
+        XCTAssertEqual(engine.state.phase, .resting, "累计 2 倍工作区间后无出口，必须休息")
         XCTAssertEqual(engine.state.skipRemaining, 0)
         XCTAssertEqual(engine.state.postponeRemaining, 0)
     }
 
-    func testPostponeCapBelow90Minutes() {
+    /// 封顶口径是"2 × 工作区间"，不是写死的 90 分钟：改区间后封顶必须随之滑动。
+    /// 25 分钟区间 → 封顶 50 分钟；跳过一次后再干满一个区间就到顶，无出口。
+    func testCapSlidesWithWorkInterval() {
+        var config = BreakConfig()
+        config.workIntervalSeconds = 25 * 60
+        XCTAssertEqual(config.maxContinuousWorkSeconds, 50 * 60, "封顶 = 2 × 25 分钟")
+
+        let engine = BreakEngine(config: config)
+        work(engine, seconds: config.workIntervalSeconds)   // 25 分钟 → 第 1 次触发
+        passButtonDelay(engine)
+        engine.handle(.skip)
+        work(engine, seconds: config.workIntervalSeconds)   // 再 25 分钟 → 累计 50 分钟
+        XCTAssertEqual(engine.state.phase, .resting, "累计 2 倍区间后必须休息")
+        passButtonDelay(engine)
+        engine.handle(.skip)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .resting, "50 分钟到顶，无出口，不能突破封顶")
+    }
+
+    func testPostponeCapBelowTwoIntervals() {
         let engine = BreakEngine()
         workUntilBreak(engine)                      // 45 分钟
 

@@ -87,6 +87,16 @@ public struct BreakConfig: Equatable, Sendable, Codable {
     /// 按触发来源取对应摩擦规则。
     public init() {}
 
+    /// 连续工作封顶（秒）= 2 × 工作区间。这是封顶的单一真相源。
+    ///
+    /// 一个 episode 内最多"逃"一个周期：跳过后再干满一个工作区间，或把休息推迟
+    /// 累计不超过一个工作区间。因此最长连续工作 = 两个工作区间。
+    /// 区间改了封顶随之滑动（45 分钟 → 90 分钟，25 分钟 → 50 分钟），不再写死
+    /// 默认区间下的 90 分钟——旧文案/测试里的"90 分钟"只是默认值的一个特例。
+    public var maxContinuousWorkSeconds: Int {
+        2 * workIntervalSeconds
+    }
+
     /// 遮罩倒计时的下限（秒）：碎片抵扣后倒计时不能低于这个值。
     /// 取"按钮禁点时长"与 30 秒的较大者，确保按钮有足够的禁点窗口、遮罩不会一闪而过。
     public var minimumRestSeconds: Int {

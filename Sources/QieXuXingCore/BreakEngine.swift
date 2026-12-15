@@ -340,8 +340,8 @@ public final class BreakEngine {
 
         // 关键：workInterval 触发时保留当前 episode 的计数——跳过/推迟是在一个
         // "连续工作 episode"内累计消耗的，不因再次触发而回血，否则用户可无限跳过/推迟，
-        // 破坏"连续工作封顶 90 分钟"的硬约束。只有 episode 真正结束（休息完成 / AFK
-        // 自然休息）才由 resetWorkInterval 重置。
+        // 破坏"连续工作封顶 = 2 × 工作区间"的硬约束（见 config.maxContinuousWorkSeconds）。
+        // 只有 episode 真正结束（休息完成 / AFK 自然休息）才由 resetWorkInterval 重置。
     }
 
     /// 推迟：回到工作阶段，启动一个"推迟倒计时"，从 postponeDurationSeconds

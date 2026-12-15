@@ -229,10 +229,10 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "離開鍵鼠超過此時間，判定已休息，重新計時。" } }
       }
     },
-    "跳过与推迟互斥；连续工作封顶 90 分钟。" : {
+    "跳过与推迟互斥；连续工作封顶 %lld 分钟（2 倍工作区间）。" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip and postpone are mutually exclusive; continuous work caps at 90 minutes." } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過與推遲互斥；連續工作上限 90 分鐘。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Skip and postpone are mutually exclusive; continuous work caps at %lld min (2 work intervals)." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過與推遲互斥；連續工作上限 %lld 分鐘（2 倍工作區間）。" } }
       }
     },
     "时段内不弹跳过，只能推迟 2 次；跨零点如 23:00—07:00。" : {
