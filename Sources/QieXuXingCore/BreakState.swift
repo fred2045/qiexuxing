@@ -71,6 +71,11 @@ public struct BreakState: Equatable, Sendable, Codable {
     /// 本次推迟实际延后的秒数（推迟时记录，重新触发时段强制时用它扣减时段剩余）。
     public var postponedSeconds: Int = 0
 
+    /// 时段强制「推迟充能」剩余秒数（schedule 触发且推迟次数用尽后有意义）。
+    /// 推迟 2 次用完后，推迟按钮进入 60 秒充能倒计时，归零即恢复可再次推迟。
+    /// 无限循环：每次推迟都要先付这 1 分钟的等待，既给紧急情况留出口，又守住摩擦。
+    public var postponeRechargeRemainingSeconds: Int = 0
+
     public init() {}
 
     /// 距下次休息还有多少秒（working 时有意义）。

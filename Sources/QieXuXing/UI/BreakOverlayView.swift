@@ -122,7 +122,9 @@ struct BreakOverlayView: View {
 
         VStack(spacing: 10 * scale) {
             HStack(spacing: 16 * scale) {
-                // 推迟（琥珀）：次数为 0 则隐藏（推迟后 skip 归零 → 跳过按钮消失）
+                // 推迟（琥珀）
+                // 时段强制：次数用尽后进入"充能"——按钮保留但显示充能倒计时、不可点，
+                // 充能归零恢复 1 次额度。按钮存在本身即告知"有出口、要等 60 秒"。
                 if state.postponeRemaining > 0 {
                     Button {
                         model.postpone()
@@ -138,6 +140,20 @@ struct BreakOverlayView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
                     .disabled(!state.buttonsEnabled)
+                } else if state.trigger == .schedule, state.postponeRechargeRemainingSeconds > 0 {
+                    // 充能中：按钮禁用 + 显示剩余充能秒数。
+                    Button {
+                        model.postpone()
+                    } label: {
+                        Text(String(
+                            format: String(localized: "%lld 秒后可再推迟"),
+                            Int64(state.postponeRechargeRemainingSeconds)
+                        ))
+                        .frame(minWidth: 180 * scale)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(true)
                 }
 
                 // 跳过（灰，互斥）：次数为 0 则隐藏

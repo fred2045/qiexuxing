@@ -289,6 +289,12 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 秒後可操作" } }
       }
     },
+    "%lld 秒后可再推迟" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone again in %lld s" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "%lld 秒後可再延後" } }
+      }
+    },
     "且徐行 · 设置" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "QieXuXing · Settings" } },

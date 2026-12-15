@@ -84,6 +84,11 @@ public struct BreakConfig: Equatable, Sendable, Codable {
     /// 时段强制总开关。
     public var scheduleEnabled: Bool = false
 
+    /// 时段强制「推迟充能」时长（秒）：推迟次数用尽后，推迟按钮进入充能倒计时，
+    /// 归零即恢复 1 次推迟额度（无限循环）。默认 60 秒。
+    /// 这是给"紧急情况"留的软出口——每次想继续推迟都要先付 1 分钟等待。
+    public var scheduleRechargeSeconds: Int = 60
+
     /// 按触发来源取对应摩擦规则。
     public init() {}
 

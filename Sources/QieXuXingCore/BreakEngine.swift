@@ -163,6 +163,16 @@ public final class BreakEngine {
                state.restElapsedSeconds >= config.friction(for: state.trigger).buttonDelaySeconds {
                 state.buttonsEnabled = true
             }
+
+            // 时段强制「推迟充能」倒计时：归零即恢复 1 次推迟额度。
+            // 与休息倒计时同属墙钟语义，用 wallDelta 递减（充能期合盖唤醒后真实扣减）。
+            if state.postponeRechargeRemainingSeconds > 0 {
+                state.postponeRechargeRemainingSeconds = max(0, state.postponeRechargeRemainingSeconds - wallDelta)
+                if state.postponeRechargeRemainingSeconds == 0 {
+                    state.postponeRemaining = 1
+                }
+            }
+
             if state.restRemainingSeconds == 0 {
                 state.phase = .restCompleted
             }
@@ -315,6 +325,8 @@ public final class BreakEngine {
         state.buttonsEnabled = false
         // 进入休息即结束任何未走完的推迟倒计时（时段强制可能在推迟期间触发）。
         state.postponeCountdownSeconds = 0
+        // 新一轮休息，充能状态归零重来。
+        state.postponeRechargeRemainingSeconds = 0
 
         if trigger == .schedule {
             // 时段强制：倒计时 = 距时段结束剩余秒数（语义是"这个时段还剩多久"）。
@@ -323,10 +335,9 @@ public final class BreakEngine {
             // 否则测试（及任何 elapsed 与真实时钟不同步的场景）会与逻辑值冲突。
             // 不使用碎片抵扣——时段强制是"到点休息"，不是"工作了多久该歇"。
             state.restRemainingSeconds = max(0, state.scheduleRemainingSeconds)
-
-            // 时段强制使用自己独立的摩擦计数（skip=0 无跳过, postpone=2）。
-            state.postponeRemaining = config.scheduleFriction.postponeLimit
-            state.skipRemaining = config.scheduleFriction.skipLimit
+            // 注意：不在此回满 postponeRemaining / skipRemaining——它们在整个时段
+            // episode 内累计消耗（首次进入时段时在 triggerSchedule 里初始化），
+            // 推迟结束重新触发休息时额度保留，否则"推迟充能"永远无法触发。
             return
         }
 
@@ -350,10 +361,23 @@ public final class BreakEngine {
     ///
     /// 时段强制（schedule）推迟受时段约束：推迟时长 = min(推迟时长, 距时段结束剩余)，
     /// 不能把休息推迟到时段结束之后——时段结束前必须休息。
+    ///
+    /// 时段强制（schedule）的"推迟充能"：推迟次数用尽（postponeRemaining == 0）后，
+    /// 点推迟不再无效，而是启动 60 秒充能倒计时（postponeRechargeRemainingSeconds），
+    /// 归零后恢复 1 次推迟额度——无限循环，但每次都要付 1 分钟等待。
     private func postpone() {
         guard state.phase == .resting,
-              state.buttonsEnabled,
-              state.postponeRemaining > 0 else { return }
+              state.buttonsEnabled else { return }
+
+        // 时段强制 + 次数用尽 → 启动充能（若尚未在充能中）。
+        if state.trigger == .schedule, state.postponeRemaining == 0 {
+            if state.postponeRechargeRemainingSeconds == 0 {
+                state.postponeRechargeRemainingSeconds = config.scheduleRechargeSeconds
+            }
+            return
+        }
+
+        guard state.postponeRemaining > 0 else { return }
 
         let friction = config.friction(for: state.trigger)
         state.postponeRemaining -= 1
@@ -408,6 +432,14 @@ public final class BreakEngine {
         state.scheduleEndTimeText = endTimeText
         state.scheduleDeadline = deadline
 
+        // 首次进入时段（guard 已保证 trigger != .schedule，即非重复触发）：
+        // 在这里初始化时段的推迟/跳过额度，而非 enterResting——因为 enterResting
+        // 在"推迟结束重新休息"时也会被调用，若在那里回满额度，会导致每次重新休息
+        // 额度都回满、永远用不尽，"推迟充能"机制形同虚设。
+        // 时段的额度应在整个时段 episode 内累计消耗、不回血，只有时段结束才重置。
+        state.postponeRemaining = config.scheduleFriction.postponeLimit
+        state.skipRemaining = config.scheduleFriction.skipLimit
+
         switch state.phase {
         case .working:
             enterResting(trigger: .schedule)
@@ -428,13 +460,13 @@ public final class BreakEngine {
     private func switchToScheduleWhileResting() {
         state.trigger = .schedule
         state.restRemainingSeconds = max(0, state.scheduleRemainingSeconds)
-        // 时段强制用 Schedule 摩擦规则：不可跳过、可推迟 2 次。
-        // 禁点倒计时沿用已等待时间；若原规则禁点更长，按钮稍晚解禁也无妨。
-        state.postponeRemaining = config.scheduleFriction.postponeLimit
-        state.skipRemaining = config.scheduleFriction.skipLimit
+        // 时段强制的跳过/推迟额度已在 triggerSchedule 里统一初始化（首次进入时段），
+        // 这里不再重复设置。禁点倒计时沿用已等待时间；若原规则禁点更长，稍晚解禁无妨。
         // 进入时段即结束任何未走完的 workInterval 推迟倒计时。
         state.postponeCountdownSeconds = 0
         state.postponeDeadline = nil
+        // 切入时段是新一轮 schedule 休息，充能归零。
+        state.postponeRechargeRemainingSeconds = 0
     }
 
     /// 一个连续工作 episode 结束（休息完成 / AFK 自然休息）：归零重记，摩擦计数回满。
@@ -448,6 +480,7 @@ public final class BreakEngine {
         state.fragmentRestSeconds = 0
         state.postponeCountdownSeconds = 0
         state.postponedSeconds = 0
+        state.postponeRechargeRemainingSeconds = 0
         state.scheduleRemainingSeconds = 0
         state.scheduleEndTimeText = ""
         state.scheduleDeadline = nil
