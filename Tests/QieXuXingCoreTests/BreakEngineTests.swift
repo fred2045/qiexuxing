@@ -415,6 +415,44 @@ final class BreakEngineTests: XCTestCase {
                        "时段强制倒计时应等于距时段结束，而非预设 5 分钟")
     }
 
+    /// 旧配置快照缺少新字段（如 scheduleRechargeSeconds）时必须能解码，
+    /// 不能整体失败回退到空默认配置——否则时段强制无声消失、倒计时变回 45:00
+    /// （实机 bug：加充能字段后老用户的 scheduleEnabled=true / 2 个窗口全丢）。
+    /// 旧状态快照缺新增字段（postponeRechargeRemainingSeconds / 两个 deadline）时
+    /// 必须能解码，不能整体失败导致工作进度与摩擦额度丢失。
+    func testLegacyStateMissingNewFieldsDecodesWithDefaults() throws {
+        var s = BreakState()
+        s.activeSeconds = 600
+        s.postponeRemaining = 2
+        let full = try JSONEncoder().encode(s)
+        var obj = try JSONSerialization.jsonObject(with: full) as! [String: Any]
+        obj.removeValue(forKey: "postponeRechargeRemainingSeconds")
+        obj.removeValue(forKey: "scheduleDeadline")
+        obj.removeValue(forKey: "postponeDeadline")
+        let legacy = try JSONSerialization.data(withJSONObject: obj)
+
+        let decoded = try JSONDecoder().decode(BreakState.self, from: legacy)
+        XCTAssertEqual(decoded.activeSeconds, 600, "旧快照的工作进度应保留")
+        XCTAssertEqual(decoded.postponeRemaining, 2, "摩擦额度应保留")
+        XCTAssertEqual(decoded.postponeRechargeRemainingSeconds, 0, "缺失新字段取默认值")
+        XCTAssertNil(decoded.scheduleDeadline)
+    }
+
+    func testLegacyConfigMissingNewFieldDecodesWithDefaults() throws {
+        var c = BreakConfig()
+        c.scheduleEnabled = true
+        c.scheduleWindows = [TimeWindow(label: "晚休", startHour: 21, endHour: 5)]
+        let full = try JSONEncoder().encode(c)
+        var obj = try JSONSerialization.jsonObject(with: full) as! [String: Any]
+        obj.removeValue(forKey: "scheduleRechargeSeconds")     // 模拟旧版本快照缺该字段
+        let legacy = try JSONSerialization.data(withJSONObject: obj)
+
+        let decoded = try JSONDecoder().decode(BreakConfig.self, from: legacy)
+        XCTAssertTrue(decoded.scheduleEnabled, "旧配置缺字段不应导致整体解码失败")
+        XCTAssertEqual(decoded.scheduleWindows.count, 1, "时段窗口应保留")
+        XCTAssertEqual(decoded.scheduleRechargeSeconds, 60, "缺失的新字段应取默认值")
+    }
+
     /// 时段强制的结束时刻文本被记录，供遮罩显示"到 13:00 结束"锚点；
     /// 且随状态快照持久化（重启后仍能显示结束时刻）。
     func testScheduleRecordsEndTimeText() {

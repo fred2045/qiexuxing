@@ -120,6 +120,37 @@ public struct BreakConfig: Equatable, Sendable, Codable {
         return workIntervalSeconds / friction.postponeDurationSeconds
     }
 
+    // MARK: - 旧快照兼容
+    //
+    // Swift 的 Codable 合成解码对"JSON 里缺失的 key"会直接抛 keyNotFound，
+    // 即便属性声明时给了默认值——默认值只在"从头构造"时生效，不参与解码兜底。
+    // 新增字段（如 scheduleRechargeSeconds）若不加兼容，老用户磁盘上的旧配置
+    // 会因为缺这个 key 整体解码失败 → AppModel.loadConfig() 回退到全默认空配置
+    // （scheduleEnabled=false、scheduleWindows=[]）→ 时段强制无声消失，
+    // 用户只会看到倒计时变回 45:00（实机 bug）。这里对每个字段用 decodeIfPresent
+    // 兜默认值，保证旧快照、缺字段快照都能平滑升级。
+    private enum CodingKeys: String, CodingKey {
+        case workIntervalSeconds, restDurationSeconds, warningLeadSeconds
+        case naturalBreakSeconds, afkThresholdSeconds
+        case friction, scheduleFriction
+        case scheduleWindows, scheduleEnabled, scheduleRechargeSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        workIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .workIntervalSeconds) ?? 45 * 60
+        restDurationSeconds = try c.decodeIfPresent(Int.self, forKey: .restDurationSeconds) ?? 5 * 60
+        warningLeadSeconds = try c.decodeIfPresent(Int.self, forKey: .warningLeadSeconds) ?? 30
+        naturalBreakSeconds = try c.decodeIfPresent(Int.self, forKey: .naturalBreakSeconds) ?? 5 * 60
+        afkThresholdSeconds = try c.decodeIfPresent(Int.self, forKey: .afkThresholdSeconds) ?? 90
+        friction = try c.decodeIfPresent(FrictionPolicy.self, forKey: .friction) ?? FrictionPolicy()
+        scheduleFriction = try c.decodeIfPresent(FrictionPolicy.self, forKey: .scheduleFriction)
+            ?? FrictionPolicy(skipLimit: 0, postponeLimit: 2)
+        scheduleWindows = try c.decodeIfPresent([TimeWindow].self, forKey: .scheduleWindows) ?? []
+        scheduleEnabled = try c.decodeIfPresent(Bool.self, forKey: .scheduleEnabled) ?? false
+        scheduleRechargeSeconds = try c.decodeIfPresent(Int.self, forKey: .scheduleRechargeSeconds) ?? 60
+    }
+
     public func friction(for trigger: BreakTrigger) -> FrictionPolicy {
         switch trigger {
         case .workInterval:

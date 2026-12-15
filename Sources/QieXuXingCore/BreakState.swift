@@ -78,6 +78,42 @@ public struct BreakState: Equatable, Sendable, Codable {
 
     public init() {}
 
+    // MARK: - 旧快照兼容
+    //
+    // 与 BreakConfig 同理：合成解码对缺失 key 直接抛错，属性默认值不参与兜底。
+    // 新增字段（如 postponeRechargeRemainingSeconds、scheduleDeadline）若不做兼容，
+    // 老用户升级后 loadState() 会失败 → 工作进度与摩擦额度全部丢失。
+    // 每个字段用 decodeIfPresent 兜默认值，保证缺字段快照平滑升级。
+    private enum CodingKeys: String, CodingKey {
+        case phase, trigger, activeSeconds, workIntervalSeconds, warningLeadSeconds
+        case restRemainingSeconds, restElapsedSeconds, postponeRemaining, skipRemaining
+        case buttonsEnabled, fragmentRestSeconds, postponeCountdownSeconds
+        case scheduleRemainingSeconds, scheduleEndTimeText, scheduleDeadline
+        case postponeDeadline, postponedSeconds, postponeRechargeRemainingSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        phase = try c.decodeIfPresent(BreakPhase.self, forKey: .phase) ?? .working
+        trigger = try c.decodeIfPresent(BreakTrigger.self, forKey: .trigger) ?? .workInterval
+        activeSeconds = try c.decodeIfPresent(Int.self, forKey: .activeSeconds) ?? 0
+        workIntervalSeconds = try c.decodeIfPresent(Int.self, forKey: .workIntervalSeconds) ?? 45 * 60
+        warningLeadSeconds = try c.decodeIfPresent(Int.self, forKey: .warningLeadSeconds) ?? 30
+        restRemainingSeconds = try c.decodeIfPresent(Int.self, forKey: .restRemainingSeconds) ?? 0
+        restElapsedSeconds = try c.decodeIfPresent(Int.self, forKey: .restElapsedSeconds) ?? 0
+        postponeRemaining = try c.decodeIfPresent(Int.self, forKey: .postponeRemaining) ?? 0
+        skipRemaining = try c.decodeIfPresent(Int.self, forKey: .skipRemaining) ?? 0
+        buttonsEnabled = try c.decodeIfPresent(Bool.self, forKey: .buttonsEnabled) ?? false
+        fragmentRestSeconds = try c.decodeIfPresent(Int.self, forKey: .fragmentRestSeconds) ?? 0
+        postponeCountdownSeconds = try c.decodeIfPresent(Int.self, forKey: .postponeCountdownSeconds) ?? 0
+        scheduleRemainingSeconds = try c.decodeIfPresent(Int.self, forKey: .scheduleRemainingSeconds) ?? 0
+        scheduleEndTimeText = try c.decodeIfPresent(String.self, forKey: .scheduleEndTimeText) ?? ""
+        scheduleDeadline = try c.decodeIfPresent(Date.self, forKey: .scheduleDeadline)
+        postponeDeadline = try c.decodeIfPresent(Date.self, forKey: .postponeDeadline)
+        postponedSeconds = try c.decodeIfPresent(Int.self, forKey: .postponedSeconds) ?? 0
+        postponeRechargeRemainingSeconds = try c.decodeIfPresent(Int.self, forKey: .postponeRechargeRemainingSeconds) ?? 0
+    }
+
     /// 距下次休息还有多少秒（working 时有意义）。
     /// 推迟倒计时优先：推迟后显示的是"还剩多久再弹"，而不是工作区间剩余。
     public var secondsUntilBreak: Int {
