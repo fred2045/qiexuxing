@@ -31,6 +31,7 @@ enum Diagnostics {
             "postponeCountdown=\(s.postponeCountdownSeconds)",
             "quota(postpone=\(s.postponeRemaining),skip=\(s.skipRemaining))",
             "recharge=\(s.postponeRechargeRemainingSeconds)",
+            "fromRecharge=\(s.postponeFromRecharge)",
             "fragment=\(s.fragmentRestSeconds)",
             "schedRemain=\(s.scheduleRemainingSeconds)"
         ]
@@ -54,6 +55,7 @@ enum Diagnostics {
             "scheduleEnabled=\(c.scheduleEnabled)",
             "windows=[\(windows)]",
             "recharge=\(c.scheduleRechargeSeconds)s",
+            "rechargePostpone=\(c.scheduleRechargePostponeSeconds)s",
             "workFriction(skip=\(c.friction.skipLimit),postpone=\(c.friction.postponeLimit))",
             "schedFriction(skip=\(c.scheduleFriction.skipLimit),postpone=\(c.scheduleFriction.postponeLimit))"
         ]

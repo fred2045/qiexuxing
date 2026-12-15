@@ -223,10 +223,10 @@
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "跳過固定 1 次；推遲 %lld 次（區間÷10 分鐘）；兩者互斥，連續工作上限 %lld 分鐘（2 倍區間）。" } }
       }
     },
-    "时段内不弹跳过，只能推迟 2 次；跨零点如 23:00—07:00。" : {
+    "时段内不弹跳过，先可推迟 2 次（每次 10 分钟）；用尽后等 1 分钟可再推迟 5 分钟；跨零点如 23:00—07:00。" : {
       "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "During a window, no skip—postpone up to 2 times; supports crossing midnight (e.g. 23:00–07:00)." } },
-        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段內不彈跳過，只能推遲 2 次；跨零點如 23:00—07:00。" } }
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "During a window, no skip—postpone up to 2 times (10 min each); once used up, wait 1 min to postpone 5 min again; supports crossing midnight (e.g. 23:00–07:00)." } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "時段內不彈跳過，先可推遲 2 次（每次 10 分鐘）；用盡後等 1 分鐘可再推遲 5 分鐘；跨零點如 23:00—07:00。" } }
       }
     },
     "动动键盘或鼠标，继续" : {
@@ -389,6 +389,12 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone %lld min  %lld/%lld" } },
         "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲 %lld 分鐘  %lld/%lld" } }
+      }
+    },
+    "推迟 %lld 分钟 · 先等 %lld 秒" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Postpone %lld min · wait %lld s first" } },
+        "zh-Hant" : { "stringUnit" : { "state" : "translated", "value" : "推遲 %lld 分鐘 · 先等 %lld 秒" } }
       }
     },
     "跳过  %lld/%lld" : {

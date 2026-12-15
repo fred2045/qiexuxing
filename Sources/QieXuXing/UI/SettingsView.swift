@@ -128,7 +128,7 @@ struct SettingsView: View {
                 }
                 .buttonStyle(.borderless)
 
-                Text("时段内不弹跳过，只能推迟 2 次；跨零点如 23:00—07:00。")
+                Text("时段内不弹跳过，先可推迟 2 次（每次 10 分钟）；用尽后等 1 分钟可再推迟 5 分钟；跨零点如 23:00—07:00。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

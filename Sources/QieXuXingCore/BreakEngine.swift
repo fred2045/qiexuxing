@@ -95,6 +95,10 @@ public final class BreakEngine {
             if state.restRemainingSeconds == 0 {
                 state.phase = .restCompleted
             }
+            // 推迟额度为 0 时实际禁点为 0，旧快照可能把 buttonsEnabled 留成 false。
+            if state.postponeRemaining == 0 {
+                state.buttonsEnabled = true
+            }
         }
     }
 
@@ -159,9 +163,11 @@ public final class BreakEngine {
                 state.restRemainingSeconds = max(0, state.restRemainingSeconds - wallDelta)
             }
             state.restElapsedSeconds += wallDelta
-            if !state.buttonsEnabled,
-               state.restElapsedSeconds >= config.friction(for: state.trigger).buttonDelaySeconds {
-                state.buttonsEnabled = true
+            if !state.buttonsEnabled {
+                let delay = config.buttonDelaySeconds(for: state.trigger, postponeRemaining: state.postponeRemaining)
+                if state.restElapsedSeconds >= delay {
+                    state.buttonsEnabled = true
+                }
             }
 
             // 时段强制「推迟充能」倒计时：归零即恢复 1 次推迟额度。
@@ -170,6 +176,8 @@ public final class BreakEngine {
                 state.postponeRechargeRemainingSeconds = max(0, state.postponeRechargeRemainingSeconds - wallDelta)
                 if state.postponeRechargeRemainingSeconds == 0 {
                     state.postponeRemaining = 1
+                    // 标记这次额度来自充能：用它推迟时只延后 5 分钟（而非正常额度的 10 分钟）。
+                    state.postponeFromRecharge = true
                 }
             }
 
@@ -332,11 +340,15 @@ public final class BreakEngine {
         state.phase = .resting
         state.trigger = trigger
         state.restElapsedSeconds = 0
-        state.buttonsEnabled = false
         // 进入休息即结束任何未走完的推迟倒计时（时段强制可能在推迟期间触发）。
         state.postponeCountdownSeconds = 0
         // 新一轮休息，充能状态归零重来。
         state.postponeRechargeRemainingSeconds = 0
+        // 禁点初始状态与 config.buttonDelaySeconds 同源：
+        // 时段强制且推迟额度已用尽时实际禁点为 0（唯一入口是自带 60s 等待的充能推迟），
+        // 遮罩弹出即可点，不再出现"10 秒后可操作"却看不到按钮的空窗。
+        let initialDelay = config.buttonDelaySeconds(for: trigger, postponeRemaining: state.postponeRemaining)
+        state.buttonsEnabled = initialDelay == 0
 
         if trigger == .schedule {
             // 时段强制：倒计时 = 距时段结束剩余秒数（语义是"这个时段还剩多久"）。
@@ -390,11 +402,14 @@ public final class BreakEngine {
         guard state.postponeRemaining > 0 else { return }
 
         let friction = config.friction(for: state.trigger)
+        // 充能换来的 1 次额度只换 5 分钟紧急拖延；正常 2 次额度仍是 10 分钟。
+        let fromRecharge = state.trigger == .schedule && state.postponeFromRecharge
         state.postponeRemaining -= 1
         state.skipRemaining = 0                    // 互斥
+        state.postponeFromRecharge = false
 
         // 时段强制：推迟不能越过时段结束点。
-        let requested = friction.postponeDurationSeconds
+        let requested = fromRecharge ? config.scheduleRechargePostponeSeconds : friction.postponeDurationSeconds
         let actual = (state.trigger == .schedule)
             ? min(requested, max(0, state.scheduleRemainingSeconds))
             : requested
@@ -449,6 +464,7 @@ public final class BreakEngine {
         // 时段的额度应在整个时段 episode 内累计消耗、不回血，只有时段结束才重置。
         state.postponeRemaining = config.scheduleFriction.postponeLimit
         state.skipRemaining = config.scheduleFriction.skipLimit
+        state.postponeFromRecharge = false
 
         switch state.phase {
         case .working:
@@ -477,6 +493,7 @@ public final class BreakEngine {
         state.postponeDeadline = nil
         // 切入时段是新一轮 schedule 休息，充能归零。
         state.postponeRechargeRemainingSeconds = 0
+        state.postponeFromRecharge = false
     }
 
     /// 一个连续工作 episode 结束（休息完成 / AFK 自然休息）：归零重记，摩擦计数回满。
@@ -491,6 +508,7 @@ public final class BreakEngine {
         state.postponeCountdownSeconds = 0
         state.postponedSeconds = 0
         state.postponeRechargeRemainingSeconds = 0
+        state.postponeFromRecharge = false
         state.scheduleRemainingSeconds = 0
         state.scheduleEndTimeText = ""
         state.scheduleDeadline = nil

@@ -88,6 +88,9 @@ public struct BreakConfig: Equatable, Sendable, Codable {
     /// 归零即恢复 1 次推迟额度（无限循环）。默认 60 秒。
     /// 这是给"紧急情况"留的软出口——每次想继续推迟都要先付 1 分钟等待。
     public var scheduleRechargeSeconds: Int = 60
+    /// 时段强制「充能」换来的单次推迟时长（秒），默认 5 分钟。
+    /// 正常 2 次额度内仍是 10 分钟；用尽后的紧急出口只有 5 分钟，避免一次拖得太长。
+    public var scheduleRechargePostponeSeconds: Int = 5 * 60
 
     /// 按触发来源取对应摩擦规则。
     public init() {}
@@ -133,7 +136,7 @@ public struct BreakConfig: Equatable, Sendable, Codable {
         case workIntervalSeconds, restDurationSeconds, warningLeadSeconds
         case naturalBreakSeconds, afkThresholdSeconds
         case friction, scheduleFriction
-        case scheduleWindows, scheduleEnabled, scheduleRechargeSeconds
+        case scheduleWindows, scheduleEnabled, scheduleRechargeSeconds, scheduleRechargePostponeSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -149,6 +152,15 @@ public struct BreakConfig: Equatable, Sendable, Codable {
         scheduleWindows = try c.decodeIfPresent([TimeWindow].self, forKey: .scheduleWindows) ?? []
         scheduleEnabled = try c.decodeIfPresent(Bool.self, forKey: .scheduleEnabled) ?? false
         scheduleRechargeSeconds = try c.decodeIfPresent(Int.self, forKey: .scheduleRechargeSeconds) ?? 60
+        scheduleRechargePostponeSeconds = try c.decodeIfPresent(Int.self, forKey: .scheduleRechargePostponeSeconds) ?? 5 * 60
+    }
+
+    /// 当前休息阶段实际生效的禁点时长（秒）。引擎与 UI 共用这一个真相源。
+    /// 时段强制且推迟额度已用尽时，遮罩上只剩「等 60 秒充能换 5 分钟」入口：
+    /// 它本身已自带等待，不应再叠加 10 秒禁点，否则遮罩弹出先空等 10 秒。
+    public func buttonDelaySeconds(for trigger: BreakTrigger, postponeRemaining: Int) -> Int {
+        if trigger == .schedule && postponeRemaining == 0 { return 0 }
+        return friction(for: trigger).buttonDelaySeconds
     }
 
     public func friction(for trigger: BreakTrigger) -> FrictionPolicy {

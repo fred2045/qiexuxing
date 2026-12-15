@@ -116,44 +116,67 @@ struct BreakOverlayView: View {
     private func actionArea(state: BreakState, config: BreakConfig, scale: CGFloat) -> some View {
         // 禁点时长按当前触发来源取，和引擎 buttonsEnabled 的判定同源，
         // 避免 UI 提示已归零但按钮仍灰的错位。
-        let delay = config.friction(for: state.trigger).buttonDelaySeconds
+        // 时段强制且推迟额度为 0 时实际禁点为 0：唯一入口是自带 60 秒等待的充能推迟，
+        // 不再叠 10 秒倒计时。
+        let delay = config.buttonDelaySeconds(for: state.trigger, postponeRemaining: state.postponeRemaining)
         let elapsed = state.restElapsedSeconds
         let wait = max(0, delay - elapsed)
 
         VStack(spacing: 10 * scale) {
             HStack(spacing: 16 * scale) {
                 // 推迟（琥珀）
-                // 时段强制：次数用尽后进入"充能"——按钮保留但显示充能倒计时、不可点，
-                // 充能归零恢复 1 次额度。按钮存在本身即告知"有出口、要等 60 秒"。
-                if state.postponeRemaining > 0 {
+                // 时段强制：次数用尽后按钮必须保留——它既是"有出口"的告知，也是启动充能的入口。
+                // 充能中显示剩余秒数（禁用）；未充能时可点，点击即开始 60 秒充能。
+                if state.trigger == .schedule, state.postponeRemaining == 0 {
+                    if state.postponeRechargeRemainingSeconds > 0 {
+                        // 充能中：按钮禁用 + 显示剩余充能秒数。
+                        Button {
+                            model.postpone()
+                        } label: {
+                            Text(String(
+                                format: String(localized: "%lld 秒后可再推迟"),
+                                Int64(state.postponeRechargeRemainingSeconds)
+                            ))
+                            .frame(minWidth: 180 * scale)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .disabled(true)
+                    } else {
+                        // 额度用尽但尚未开始充能：按钮可见且可立即点（无 10 秒禁点）。
+                        Button {
+                            model.postpone()
+                        } label: {
+                            Text(String(
+                                format: String(localized: "推迟 %lld 分钟 · 先等 %lld 秒"),
+                                Int64(config.scheduleRechargePostponeSeconds / 60),
+                                Int64(config.scheduleRechargeSeconds)
+                            ))
+                            .frame(minWidth: 180 * scale)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .disabled(!state.buttonsEnabled)
+                    }
+                } else if state.postponeRemaining > 0 {
+                    let fromRecharge = state.trigger == .schedule && state.postponeFromRecharge
+                    let minutes = (fromRecharge ? config.scheduleRechargePostponeSeconds
+                                                 : config.friction(for: state.trigger).postponeDurationSeconds) / 60
+                    let limit = fromRecharge ? 1 : config.friction(for: state.trigger).postponeLimit
                     Button {
                         model.postpone()
                     } label: {
                         Text(String(
                             format: String(localized: "推迟 %lld 分钟  %lld/%lld"),
-                            Int64(config.friction.postponeDurationSeconds / 60),
+                            Int64(minutes),
                             Int64(state.postponeRemaining),
-                            Int64(config.friction(for: state.trigger).postponeLimit)
+                            Int64(limit)
                         ))
                         .frame(minWidth: 180 * scale)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
                     .disabled(!state.buttonsEnabled)
-                } else if state.trigger == .schedule, state.postponeRechargeRemainingSeconds > 0 {
-                    // 充能中：按钮禁用 + 显示剩余充能秒数。
-                    Button {
-                        model.postpone()
-                    } label: {
-                        Text(String(
-                            format: String(localized: "%lld 秒后可再推迟"),
-                            Int64(state.postponeRechargeRemainingSeconds)
-                        ))
-                        .frame(minWidth: 180 * scale)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.orange)
-                    .disabled(true)
                 }
 
                 // 跳过（灰，互斥）：次数为 0 则隐藏

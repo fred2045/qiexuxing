@@ -36,7 +36,7 @@ It is **completely offline** — no account, no login, no uploads, no network re
   - Postpone is **⌊work interval ÷ 10 min⌋** (45 min → 4×10 min).
   - Combined, continuous work is capped at **2× the work interval** (45 min → 90 min).
   - Buttons stay greyed out for 5–10 s when the overlay appears.
-- **Schedule enforcement** — force a break at fixed times (e.g. lunch 12:30–13:30, night 23:00–07:00). These are stricter: no skip, postpone at most 2×.
+- **Schedule enforcement** — force a break at fixed times (e.g. lunch 12:30–13:30, night 23:00–07:00). These are stricter: no skip, postpone at most 2× (10 min each); once used up, wait 1 min to recharge a single 5-min postpone, repeatable.
 - **Pre-break toast** — a small card in the corner of each display warns you ~30 s before a break, so you can finish your thought.
 - **Menu bar countdown** — a progress ring and live countdown right in the menu bar.
 - **Multi-language** — Simplified Chinese, Traditional Chinese, and English.

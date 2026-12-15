@@ -427,6 +427,7 @@ final class BreakEngineTests: XCTestCase {
         let full = try JSONEncoder().encode(s)
         var obj = try JSONSerialization.jsonObject(with: full) as! [String: Any]
         obj.removeValue(forKey: "postponeRechargeRemainingSeconds")
+        obj.removeValue(forKey: "postponeFromRecharge")
         obj.removeValue(forKey: "scheduleDeadline")
         obj.removeValue(forKey: "postponeDeadline")
         let legacy = try JSONSerialization.data(withJSONObject: obj)
@@ -435,6 +436,7 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(decoded.activeSeconds, 600, "旧快照的工作进度应保留")
         XCTAssertEqual(decoded.postponeRemaining, 2, "摩擦额度应保留")
         XCTAssertEqual(decoded.postponeRechargeRemainingSeconds, 0, "缺失新字段取默认值")
+        XCTAssertFalse(decoded.postponeFromRecharge, "缺失新字段取默认值")
         XCTAssertNil(decoded.scheduleDeadline)
     }
 
@@ -445,12 +447,14 @@ final class BreakEngineTests: XCTestCase {
         let full = try JSONEncoder().encode(c)
         var obj = try JSONSerialization.jsonObject(with: full) as! [String: Any]
         obj.removeValue(forKey: "scheduleRechargeSeconds")     // 模拟旧版本快照缺该字段
+        obj.removeValue(forKey: "scheduleRechargePostponeSeconds")
         let legacy = try JSONSerialization.data(withJSONObject: obj)
 
         let decoded = try JSONDecoder().decode(BreakConfig.self, from: legacy)
         XCTAssertTrue(decoded.scheduleEnabled, "旧配置缺字段不应导致整体解码失败")
         XCTAssertEqual(decoded.scheduleWindows.count, 1, "时段窗口应保留")
         XCTAssertEqual(decoded.scheduleRechargeSeconds, 60, "缺失的新字段应取默认值")
+        XCTAssertEqual(decoded.scheduleRechargePostponeSeconds, 5 * 60, "缺失的新字段应取默认值")
     }
 
     /// 时段强制的结束时刻文本被记录，供遮罩显示"到 13:00 结束"锚点；
@@ -684,6 +688,69 @@ final class BreakEngineTests: XCTestCase {
         let engine = BreakEngine()
         triggerSchedule(engine, remainingSeconds: 30 * 60)
         XCTAssertEqual(engine.state.postponeRemaining, 2, "时段强制只推迟 2 次")
+    }
+
+    /// 时段强制推迟额度用尽后：
+    /// - 遮罩立即解禁（不再叠 10 秒禁点，唯一入口是自带等待的充能推迟）
+    /// - 推迟按钮的充能操作能启动 60 秒充能
+    /// - 充能换来的 1 次推迟只延后 5 分钟（正常 2 次额度仍为 10 分钟）
+    func testScheduleRechargePostponeIsFiveMinutesAndUnlocksImmediately() {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
+
+        // 第 1 次正常推迟（10 分钟）
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 10 * 60)
+        work(engine, seconds: 10 * 60)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertFalse(engine.state.buttonsEnabled, "仍有额度时照常走 10 秒禁点")
+
+        // 第 2 次正常推迟（10 分钟），额度用尽
+        passButtonDelay(engine)
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.postponeRemaining, 0)
+        work(engine, seconds: 10 * 60)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.postponeRemaining, 0)
+        XCTAssertTrue(engine.state.buttonsEnabled, "额度用尽后不应再有 10 秒禁点")
+        XCTAssertEqual(engine.state.restElapsedSeconds, 0)
+
+        // 点推迟 → 启动 60 秒充能，仍停留在休息中
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.postponeRechargeRemainingSeconds, 60)
+        for _ in 0..<60 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: 0))
+        }
+        XCTAssertEqual(engine.state.postponeRemaining, 1)
+        XCTAssertEqual(engine.state.postponeRechargeRemainingSeconds, 0)
+        XCTAssertTrue(engine.state.postponeFromRecharge)
+        XCTAssertTrue(engine.state.buttonsEnabled)
+
+        // 用掉充能换来的额度 → 只推迟 5 分钟
+        engine.handle(.postpone)
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 5 * 60,
+                       "充能换来的推迟应为 5 分钟，而非 10 分钟")
+        XCTAssertEqual(engine.state.postponedSeconds, 5 * 60)
+        XCTAssertFalse(engine.state.postponeFromRecharge)
+        XCTAssertEqual(engine.state.postponeRemaining, 0)
+
+        // 5 分钟后重新弹遮罩：额度仍为 0，且无需再等禁点
+        work(engine, seconds: 5 * 60)
+        XCTAssertEqual(engine.state.phase, .resting)
+        XCTAssertEqual(engine.state.restRemainingSeconds, 5 * 60)
+        XCTAssertTrue(engine.state.buttonsEnabled)
+    }
+
+    /// 禁点时长真相源：仅"时段 + 推迟额度为 0"时归零，其余照旧。
+    func testButtonDelayZeroOnlyWhenSchedulePostponeExhausted() {
+        var c = BreakConfig()
+        c.friction.buttonDelaySeconds = 10
+        XCTAssertEqual(c.buttonDelaySeconds(for: .schedule, postponeRemaining: 0), 0)
+        XCTAssertEqual(c.buttonDelaySeconds(for: .schedule, postponeRemaining: 2), 10)
+        XCTAssertEqual(c.buttonDelaySeconds(for: .workInterval, postponeRemaining: 0), 10)
     }
 
     /// 工作区间遮罩显示中进入时段 → 无缝切换到时段逻辑：

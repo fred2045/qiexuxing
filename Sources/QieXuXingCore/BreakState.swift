@@ -76,6 +76,10 @@ public struct BreakState: Equatable, Sendable, Codable {
     /// 无限循环：每次推迟都要先付这 1 分钟的等待，既给紧急情况留出口，又守住摩擦。
     public var postponeRechargeRemainingSeconds: Int = 0
 
+    /// 当前持有的 1 次推迟额度是否由「充能」换来（而非时段初始的 2 次正常额度）。
+    /// 用于决定推迟时长：充能换来的紧急出口为 5 分钟，正常额度内仍为 10 分钟。
+    public var postponeFromRecharge: Bool = false
+
     public init() {}
 
     // MARK: - 旧快照兼容
@@ -89,7 +93,7 @@ public struct BreakState: Equatable, Sendable, Codable {
         case restRemainingSeconds, restElapsedSeconds, postponeRemaining, skipRemaining
         case buttonsEnabled, fragmentRestSeconds, postponeCountdownSeconds
         case scheduleRemainingSeconds, scheduleEndTimeText, scheduleDeadline
-        case postponeDeadline, postponedSeconds, postponeRechargeRemainingSeconds
+        case postponeDeadline, postponedSeconds, postponeRechargeRemainingSeconds, postponeFromRecharge
     }
 
     public init(from decoder: Decoder) throws {
@@ -112,6 +116,7 @@ public struct BreakState: Equatable, Sendable, Codable {
         postponeDeadline = try c.decodeIfPresent(Date.self, forKey: .postponeDeadline)
         postponedSeconds = try c.decodeIfPresent(Int.self, forKey: .postponedSeconds) ?? 0
         postponeRechargeRemainingSeconds = try c.decodeIfPresent(Int.self, forKey: .postponeRechargeRemainingSeconds) ?? 0
+        postponeFromRecharge = try c.decodeIfPresent(Bool.self, forKey: .postponeFromRecharge) ?? false
     }
 
     /// 距下次休息还有多少秒（working 时有意义）。
