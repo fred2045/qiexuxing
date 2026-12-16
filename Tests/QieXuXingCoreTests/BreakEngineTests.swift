@@ -35,29 +35,32 @@ final class BreakEngineTests: XCTestCase {
         engine.handle(.triggerSchedule(remainingSeconds: remainingSeconds, endTimeText: endTimeText, deadline: deadline))
     }
 
-    // MARK: - 规则 1：空闲累积满 naturalBreak → 归零重记（不误报的灵魂）
+    // MARK: - 规则 1：连续空闲满 naturalBreak（总空闲时长）→ 归零重记
 
     func testIdleBeyondNaturalBreakResetsWorkInterval() {
         let engine = BreakEngine()
         work(engine, seconds: 20 * 60)              // 已工作 20 分钟
-        XCTAssertEqual(engine.state.activeSeconds, 20 * 60)
 
-        // 空闲累积满 5 分钟（连续 300 次 tick，每次 idle 超过 AFK 阈值）
-        for _ in 0..<(5 * 60) {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 连续空闲按墙钟递增到 299 秒：未满 5 分钟总空闲，不清零
+        for i in 1...(5 * 60 - 1) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
-        XCTAssertEqual(engine.state.activeSeconds, 0, "空闲累积满 naturalBreak 必须归零重记")
+        XCTAssertGreaterThan(engine.state.activeSeconds, 0, "299 秒未满 naturalBreak，不清零")
+
+        // 第 300 秒 → 自然休息（5 分钟就是 300 秒总空闲，不是 90+300）
+        engine.handle(.tick(elapsed: 1, idleSeconds: 5 * 60))
+        XCTAssertEqual(engine.state.activeSeconds, 0, "总空闲满 naturalBreak 必须归零重记")
         XCTAssertEqual(engine.state.phase, .working)
     }
 
     func testIdleExactlyAtNaturalBreakResets() {
         let engine = BreakEngine()
         work(engine, seconds: 10 * 60)
-        // 恰好累积满 5 分钟
-        for _ in 0..<(5 * 60) {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 恰好连续空闲满 5 分钟（总空闲 300 秒）
+        for i in 1...(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
-        XCTAssertEqual(engine.state.activeSeconds, 0, "累积恰好满 naturalBreak 应归零")
+        XCTAssertEqual(engine.state.activeSeconds, 0, "恰好满 naturalBreak 应归零")
     }
 
     func testNaturalBreakOffNeverResets() {
@@ -78,22 +81,54 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.activeSeconds, 61, "≤90 秒应累计")
     }
 
-    // MARK: - 规则 3：中间地带（90 秒 ~ 5 分钟）累积为自然休息
+    // MARK: - 规则 3：中间地带（90 秒 ~ 5 分钟）暂停计时、不立即清零
 
     func testMiddleGroundAccumulatesTowardNaturalBreak() {
         let engine = BreakEngine()
         work(engine, seconds: 10 * 60)
-        let before = engine.state.activeSeconds
 
-        // 单次 3 分钟的空闲：开始累积，但未满 5 分钟，不立即清零
-        engine.handle(.tick(elapsed: 1, idleSeconds: 3 * 60))
-        XCTAssertEqual(engine.state.activeSeconds, before, "未满 naturalBreak 不立即清零")
-
-        // 继续空闲累积满 5 分钟（再累积 299 秒）
-        for _ in 0..<(5 * 60 - 1) {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 3 * 60))
+        // 连续空闲 3 分钟：超过 AFK 阈值后暂停累计，但未满 5 分钟不清零
+        for i in 1...(3 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
-        XCTAssertEqual(engine.state.activeSeconds, 0, "空闲累积满 naturalBreak 应归零重记")
+        XCTAssertGreaterThan(engine.state.activeSeconds, 0, "未满 naturalBreak 不立即清零")
+        XCTAssertEqual(engine.state.phase, .working)
+
+        // 继续空闲到总时长 5 分钟 → 归零重记
+        for i in (3 * 60 + 1)...(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
+        }
+        XCTAssertEqual(engine.state.activeSeconds, 0, "总空闲满 naturalBreak 应归零重记")
+    }
+
+    // MARK: - 预告窗口与 AFK / 自然休息的交互
+
+    /// 进入最后 30 秒预告窗口后，AFK 不再暂停倒计时：遮罩按节奏弹出，
+    /// 不会卡在预告倒计时上，也不会恢复时只剩不足 30 秒。
+    func testPreBreakWindowKeepsRhythmWhenAFK() {
+        let engine = BreakEngine()
+        work(engine, seconds: engine.config.workIntervalSeconds - 25)
+        XCTAssertTrue(engine.state.isApproachingBreak, "应处于预告窗口")
+
+        // 空闲从 85 秒涨到 110 秒（跨过 AFK 阈值 90 秒），墙钟过 25 秒
+        for i in 1...25 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(85 + i)))
+        }
+        XCTAssertEqual(engine.state.phase, .resting, "预告窗口内 AFK 仍按节奏弹出遮罩")
+        XCTAssertEqual(engine.state.trigger, .workInterval)
+    }
+
+    /// 预告卡片显示期间若直接满足自然休息阈值（如合盖唤醒后空闲已超 5 分钟），
+    /// 工作倒计时归零、退出预告窗口（App 层据此收起预告卡片）。
+    func testNaturalBreakDuringPreBreakResetsAndLeavesApproach() {
+        let engine = BreakEngine()
+        work(engine, seconds: engine.config.workIntervalSeconds - 20)
+        XCTAssertTrue(engine.state.isApproachingBreak)
+
+        engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(5 * 60)))
+        XCTAssertEqual(engine.state.activeSeconds, 0, "自然休息应清零工作倒计时")
+        XCTAssertEqual(engine.state.phase, .working)
+        XCTAssertFalse(engine.state.isApproachingBreak, "清零后不再处于预告窗口")
     }
 
     // MARK: - 碎片化空闲抵扣遮罩时长
@@ -101,16 +136,13 @@ final class BreakEngineTests: XCTestCase {
     /// 紧邻遮罩的那段空闲要抵扣：它与遮罩后的休息连成"同一整段休息"。
     /// 用户 2026-12-14 拍板——"遮罩显示前没有键鼠活动的时间抵扣进去"。
     func testFragmentImmediatelyBeforeMaskIsCredited() {
-        let engine = BreakEngine()
-        work(engine, seconds: engine.config.workIntervalSeconds - 1)
+        let base = BreakEngine()
+        work(base, seconds: base.config.workIntervalSeconds - 1)
+        var snapshot = base.state
+        snapshot.fragmentRestSeconds = 60
+        let engine = BreakEngine(restoring: snapshot)
 
-        // 紧邻触发点的空闲 60 秒
-        for _ in 0..<60 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
-        }
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "空闲期间碎片照常记录")
-
-        // 回到键鼠，工作 1 秒即触发遮罩 → 这段紧邻的空闲应保留并抵扣
+        // 回到键鼠，工作 1 秒即触发遮罩 → 紧邻的空闲保留并抵扣
         engine.handle(.tick(elapsed: 1, idleSeconds: 0))
         XCTAssertEqual(engine.state.phase, .resting)
         XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "抵扣后碎片应被消费")
@@ -122,11 +154,11 @@ final class BreakEngineTests: XCTestCase {
     /// 用户："再早之前的都不算"。
     func testWorkInterruptClearsOlderFragment() {
         let engine = BreakEngine()
-        work(engine, seconds: engine.config.workIntervalSeconds - 130)
+        work(engine, seconds: engine.config.workIntervalSeconds - 260)
 
-        // 第一段空闲 120 秒（更早）
-        for _ in 0..<120 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 第一段空闲：总空闲 210 秒 = 90 秒内算工作 + 120 秒 AFK 碎片
+        for i in 1...210 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
 
@@ -135,9 +167,9 @@ final class BreakEngineTests: XCTestCase {
         XCTAssertEqual(engine.state.phase, .working)
         XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "被工作隔断的更早空闲应作废")
 
-        // 第二段空闲 60 秒 → 从 0 重新记，不累加第一段
-        for _ in 0..<60 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 第二段空闲 60 秒（AFK 超出阈值部分）→ 从 0 重新记，不累加第一段
+        for i in 1...150 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 60, "只记最近一次空闲，不累加历史")
     }
@@ -148,14 +180,11 @@ final class BreakEngineTests: XCTestCase {
         var config = BreakConfig()
         config.restDurationSeconds = 5 * 60          // 5 分钟
         config.friction.buttonDelaySeconds = 10     // 禁点 10 秒 → 下限 = max(30,10) = 30
-        let engine = BreakEngine(config: config)
-
-        // 工作到接近触发，然后碎片空闲 4 分 50 秒（290 秒，仍 < 300 秒 naturalBreak）
-        work(engine, seconds: engine.config.workIntervalSeconds - 1)
-        for _ in 0..<290 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
-        }
-        XCTAssertEqual(engine.state.fragmentRestSeconds, 290)
+        let base = BreakEngine(config: config)
+        work(base, seconds: base.config.workIntervalSeconds - 1)
+        var snapshot = base.state
+        snapshot.fragmentRestSeconds = 290          // 4 分 50 秒碎片
+        let engine = BreakEngine(config: config, restoring: snapshot)
 
         // 触发遮罩：290 秒碎片抵扣，但倒计时要保底 30 秒
         engine.handle(.tick(elapsed: 1, idleSeconds: 0))
@@ -168,9 +197,10 @@ final class BreakEngineTests: XCTestCase {
     /// 碎片抵扣跨重启持久化：快照恢复后 fragmentRestSeconds 延续。
     func testFragmentRestSurvivesSnapshotRestore() throws {
         let engine = BreakEngine()
-        work(engine, seconds: engine.config.workIntervalSeconds - 1)
-        for _ in 0..<120 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        work(engine, seconds: engine.config.workIntervalSeconds - 260)
+        // 总空闲 210 秒：超过 AFK 阈值后的 120 秒记作碎片
+        for i in 1...210 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
 
@@ -184,15 +214,15 @@ final class BreakEngineTests: XCTestCase {
     /// 自然休息（连续空闲满 naturalBreak）应清零碎片：用户已真正休息够，无需再抵扣。
     func testNaturalBreakClearsFragmentRest() {
         let engine = BreakEngine()
-        work(engine, seconds: engine.config.workIntervalSeconds - 1)
-        for _ in 0..<120 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        work(engine, seconds: engine.config.workIntervalSeconds - 260)
+        for i in 1...210 {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.fragmentRestSeconds, 120)
 
-        // 继续连续空闲，累计到刚好满 5 分钟（此时 idleAccumulator 已有 120，再加 180）
-        for _ in 0..<180 {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 继续连续空闲直到总时长满 5 分钟（300 秒）
+        for i in 211...(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.activeSeconds, 0, "自然休息归零")
         XCTAssertEqual(engine.state.fragmentRestSeconds, 0, "自然休息应同时清零碎片")
@@ -577,9 +607,9 @@ final class BreakEngineTests: XCTestCase {
         engine.handle(.postpone)
         XCTAssertGreaterThan(engine.state.postponeCountdownSeconds, 0)
 
-        // 推迟期间连续空闲满 5 分钟 → 自然休息，推迟倒计时清零
-        for _ in 0..<(5 * 60) {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        // 推迟期间连续空闲满 5 分钟（总空闲 300 秒）→ 自然休息，推迟倒计时清零
+        for i in 1...(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.postponeCountdownSeconds, 0, "自然休息应清零推迟倒计时")
         XCTAssertEqual(engine.state.activeSeconds, 0)
@@ -593,8 +623,8 @@ final class BreakEngineTests: XCTestCase {
         passButtonDelay(engine)
         engine.handle(.postpone)
         XCTAssertEqual(engine.state.trigger, .workInterval)
-        for _ in 0..<(5 * 60) {
-            engine.handle(.tick(elapsed: 1, idleSeconds: 120))
+        for i in 1...(5 * 60) {
+            engine.handle(.tick(elapsed: 1, idleSeconds: TimeInterval(i)))
         }
         XCTAssertEqual(engine.state.postponeCountdownSeconds, 0,
                        "工作区间推迟不受时段例外影响，自然休息应清零")

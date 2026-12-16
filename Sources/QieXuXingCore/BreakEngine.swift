@@ -34,8 +34,9 @@ public final class BreakEngine {
     /// "工作"累积器：activeSeconds 专用（钳制后的小数残差）。
     private var workFractionalAccumulator: TimeInterval = 0
 
-    /// 连续空闲累积器：空闲超过 afkThreshold 后开始累积，连续累积满 naturalBreak
-    /// 即判定"自然休息、清零重记"（原规则，保留）。空闲回到活动（≤ afkThreshold）时清零。
+    /// 连续空闲累积器：只用于统计「AFK 暂停阶段累积的碎片空闲」。
+    /// 自然休息阈值不靠它判断——那要看系统空闲总时长 idleSeconds（含最初 AFK 阈值内的 90 秒），
+    /// 否则 5 分钟阈值会被拖成 90 + 300 = 390 秒。
     /// 私有、不持久化——它衡量的是"连续"空闲，重启即中断，无需持久。
     private var idleAccumulator: TimeInterval = 0
 
@@ -252,21 +253,32 @@ public final class BreakEngine {
         let naturalBreak = config.naturalBreakSeconds
         let afkThreshold = TimeInterval(config.afkThresholdSeconds)
 
-        // 空闲超过 AFK 阈值 → 进入"空闲"态，开始累积。
+        // 规则 1：连续空闲 ≥ naturalBreak（系统空闲总时长，含 AFK 阈值内那 90 秒）
+        // → 判定"自然休息"，工作区间归零重记，不弹遮罩。
+        // 注意不能从超过 AFK 阈值后才重新累计，否则 5 分钟档实际变成 90+300=390 秒。
+        if naturalBreak > 0, idleSeconds >= TimeInterval(naturalBreak) {
+            resetWorkInterval()
+            idleAccumulator = 0
+            return
+        }
+
+        // 规则 1.5：已进入最后 warningLead 秒预告窗口 → 锁定节奏，不因 AFK 暂停。
+        // 遮罩按墙钟节奏照常弹出；否则暂停后恢复时可能只剩几秒就弹遮罩，
+        // 预告窗口被撕成两段，卡在「N 秒后进入休息」。
+        // 自然休息判定仍在上方优先：休眠/唤醒等触发自然休息时直接清零，
+        // App 层随即收起预告卡片。
+        if state.secondsUntilBreak <= config.warningLeadSeconds {
+            state.activeSeconds += workDelta
+            if state.activeSeconds >= state.workIntervalSeconds {
+                enterResting(trigger: .workInterval)
+            }
+            return
+        }
+
+        // 规则 2/3：空闲超过 AFK 阈值（但未达自然休息）→ 暂停工作计时，记碎片。
+        // 碎片只统计「超过 AFK 阈值之后的连续空闲」，回到活动时清零（紧邻遮罩触发除外）。
         if idleSeconds > afkThreshold {
             idleAccumulator += TimeInterval(workDelta)
-
-            // 规则 1：连续空闲满 naturalBreak → 自然休息，归零重记（不弹遮罩）。
-            // 碎片也一并清零——用户已经真正休息够了。
-            if naturalBreak > 0, idleAccumulator >= TimeInterval(naturalBreak) {
-                resetWorkInterval()
-                idleAccumulator = 0
-                return
-            }
-
-            // 规则 2：碎片化空闲（90s < 空闲 < naturalBreak）→ 累积为"已休息碎片"，
-            // 用于抵扣下次遮罩倒计时。跨 tick 持续累积，不因短暂回到活动而立即清零
-            // （回到活动时走下面的分支重置 idleAccumulator，但 fragmentRestSeconds 保留）。
             if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
                 // 覆盖而非累加：只记最近一次连续空闲的碎片时长。
                 // idleAccumulator 在每次空闲 episode 中从 0 起算、回到活动即清零，
@@ -279,25 +291,22 @@ public final class BreakEngine {
         // 空闲回到活动（≤ AFK 阈值）：连续空闲累积清零，正常累计工作。
         idleAccumulator = 0
 
-        // 规则 3：空闲 ≤ AFK 阈值 → 算真实活动，累计。
-        if idleSeconds <= afkThreshold {
-            let projected = state.activeSeconds + workDelta
+        // 规则 4：空闲 ≤ AFK 阈值 → 算真实活动，累计。
+        let projected = state.activeSeconds + workDelta
 
-            // 碎片作废的时机：先看这一 tick 会不会触发遮罩。
-            // - 会触发 → 刚结束的那段空闲紧邻遮罩、没被工作隔断，它与遮罩后的休息
-            //   连成"同一整段休息"，必须保留用于抵扣（用户 2026-12-14 拍板）。
-            // - 不会触发 → 用户真的回去继续工作了，那段空闲已是"更早之前"的，
-            //   按用户要求作废，不再抵扣后续遮罩。
-            // 上一版无条件清零把紧邻遮罩的空闲也清掉，导致抵扣永久失效（实机反馈）。
-            if projected < state.workIntervalSeconds {
-                state.fragmentRestSeconds = 0
-            }
+        // 碎片作废的时机：先看这一 tick 会不会触发遮罩。
+        // - 会触发 → 刚结束的那段空闲紧邻遮罩、没被工作隔断，它与遮罩后的休息
+        //   连成"同一整段休息"，必须保留用于抵扣（用户 2026-12-14 拍板）。
+        // - 不会触发 → 用户真的回去继续工作了，那段空闲已是"更早之前"的，
+        //   按用户要求作废，不再抵扣后续遮罩。
+        // 上一版无条件清零把紧邻遮罩的空闲也清掉，导致抵扣永久失效（实机反馈）。
+        if projected < state.workIntervalSeconds {
+            state.fragmentRestSeconds = 0
+        }
 
-            state.activeSeconds = projected
-            if state.activeSeconds >= state.workIntervalSeconds {
-                enterResting(trigger: .workInterval)
-            }
-            return
+        state.activeSeconds = projected
+        if state.activeSeconds >= state.workIntervalSeconds {
+            enterResting(trigger: .workInterval)
         }
     }
 
@@ -314,13 +323,15 @@ public final class BreakEngine {
         let naturalBreak = config.naturalBreakSeconds
         let afkThreshold = TimeInterval(config.afkThresholdSeconds)
 
+        // 与工作阶段同源：自然休息看总空闲时长（含 AFK 阈值内的 90 秒）。
+        if naturalBreak > 0, idleSeconds >= TimeInterval(naturalBreak) {
+            resetWorkInterval()          // 自然休息：清零一切，含推迟倒计时
+            idleAccumulator = 0
+            return
+        }
+
         if idleSeconds > afkThreshold {
             idleAccumulator += TimeInterval(workDelta)
-            if naturalBreak > 0, idleAccumulator >= TimeInterval(naturalBreak) {
-                resetWorkInterval()          // 自然休息：清零一切，含推迟倒计时
-                idleAccumulator = 0
-                return
-            }
             if naturalBreak > 0, idleSeconds < TimeInterval(naturalBreak) {
                 // 覆盖而非累加：只记最近一次连续空闲的碎片时长。
                 // idleAccumulator 在每次空闲 episode 中从 0 起算、回到活动即清零，

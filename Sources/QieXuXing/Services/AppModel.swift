@@ -226,15 +226,18 @@ final class AppModel: ObservableObject {
     ///   "距下一个尚未触发的时段开始"的秒数，落在提前量窗口内就预告。
     /// 已经在休息/完成态、或正处时段 episode（含推迟）时不预告——遮罩已经在场。
     private func updatePrebreak(at now: Date) {
-        guard state.phase == .working, state.trigger != .schedule else {
+        // 直接读 engine.state：引擎可能在本拍刚因自然休息把工作区间清零，
+        // @Published state 的桥接是异步的，用旧值会晚一拍才收起预告卡片。
+        let s = engine.state
+        guard s.phase == .working, s.trigger != .schedule else {
             if prebreak != nil { prebreak = nil }
             return
         }
 
-        if state.isApproachingBreak {
+        if s.isApproachingBreak {
             let notice = PrebreakNotice(
                 trigger: .workInterval,
-                seconds: state.secondsUntilBreak,
+                seconds: s.secondsUntilBreak,
                 totalSeconds: config.warningLeadSeconds,
                 restSeconds: config.restDurationSeconds,
                 endTimeText: ""
