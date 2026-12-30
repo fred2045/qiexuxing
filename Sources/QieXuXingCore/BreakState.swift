@@ -52,8 +52,8 @@ public struct BreakState: Equatable, Sendable, Codable {
 
     /// 时段强制的"距时段结束"剩余秒数（schedule 触发时有意义）。
     /// 时段强制的遮罩倒计时用它，而非预设休息时长——语义是"这个时段还剩多久"。
-    /// 注意：这是"剩余"的缓存值，运行时以 `scheduleDeadline` 绝对时刻重算为准，
-    /// 以避免合盖/睡眠导致 Timer 停摆后递减计数器卡死。
+    /// 休息中与推迟中都按墙钟递减，大跳变/快照恢复时以 `scheduleDeadline` 重算，
+    /// 避免推迟把已休息过的时间又加回来、越过时段结束点。
     public var scheduleRemainingSeconds: Int = 0
 
     /// 时段强制的结束时刻展示文本（如 "13:00"），schedule 触发时由 App 层写入。
@@ -68,7 +68,7 @@ public struct BreakState: Equatable, Sendable, Codable {
     /// 用它判断"推迟是否已过期"，从而正确重新触发或结束时段强制 episode。
     public var postponeDeadline: Date?
 
-    /// 本次推迟实际延后的秒数（推迟时记录，重新触发时段强制时用它扣减时段剩余）。
+    /// 本次推迟实际延后的秒数（推迟时记录；时段剩余按墙钟递减，不再由它扣减）。
     public var postponedSeconds: Int = 0
 
     /// 时段强制「推迟充能」剩余秒数（schedule 触发且推迟次数用尽后有意义）。

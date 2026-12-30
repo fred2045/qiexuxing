@@ -79,27 +79,29 @@ public final class BreakEngine {
             return
         }
 
-        // 时段强制 episode：若时段已结束，整个 episode 作废，回到全新工作区间。
-        if state.trigger == .schedule, let deadline = state.scheduleDeadline, current >= deadline {
-            resetWorkInterval()
-            return
-        }
-
-        // 推迟倒计时已过期（schedule 推迟期间合盖）：重算剩余，让下次 tick 归零并正确收尾。
-        if state.trigger == .schedule, let postponeDeadline = state.postponeDeadline {
-            state.postponeCountdownSeconds = Self.secondsUntil(postponeDeadline, now: current)
-        }
-
-        // 休息中且时段强制：重算剩余，避免恢复一个过期的倒计时。
-        if state.phase == .resting, state.trigger == .schedule, let deadline = state.scheduleDeadline {
-            state.restRemainingSeconds = Self.secondsUntil(deadline, now: current)
-            if state.restRemainingSeconds == 0 {
-                state.phase = .restCompleted
+        // 时段强制 episode：一律以绝对 deadline 重算剩余；时段已过则整个 episode 作废，
+        // 回到全新工作区间（修复旧逻辑值把已结束时段继续延长的漂移）。
+        if state.trigger == .schedule, let deadline = state.scheduleDeadline {
+            state.scheduleRemainingSeconds = Self.secondsUntil(deadline, now: current)
+            if state.scheduleRemainingSeconds == 0 {
+                resetWorkInterval()
+                return
+            }
+            if state.phase == .resting {
+                state.restRemainingSeconds = state.scheduleRemainingSeconds
+                if state.restRemainingSeconds == 0 {
+                    state.phase = .restCompleted
+                }
             }
             // 推迟额度为 0 时实际禁点为 0，旧快照可能把 buttonsEnabled 留成 false。
             if state.postponeRemaining == 0 {
                 state.buttonsEnabled = true
             }
+        }
+
+        // 推迟倒计时已过期（schedule 推迟期间合盖）：重算剩余，让下次 tick 归零并正确收尾。
+        if state.trigger == .schedule, let postponeDeadline = state.postponeDeadline {
+            state.postponeCountdownSeconds = Self.secondsUntil(postponeDeadline, now: current)
         }
     }
 
@@ -148,19 +150,28 @@ public final class BreakEngine {
         let clamped = min(raw, 3)
         let workDelta = Self.accumulate(&workFractionalAccumulator, raw: clamped)
 
+        // 时段强制：距时段结束的剩余秒数在休息中与推迟中都按墙钟递减（大跳变则按
+        // 绝对 deadline 重算）。它是整个 episode 的唯一时间真相，避免"推迟结束才扣
+        // postponedSeconds"造成剩余时间漂移、时段越过结束点。
+        if state.trigger == .schedule {
+            if wallDelta > Self.wallClockJumpThreshold, let deadline = state.scheduleDeadline {
+                state.scheduleRemainingSeconds = Self.secondsUntil(deadline, now: now())
+            } else {
+                state.scheduleRemainingSeconds = max(0, state.scheduleRemainingSeconds - wallDelta)
+            }
+        }
+
         switch state.phase {
         case .working:
             tickWorking(wallDelta: wallDelta, workDelta: workDelta, idleSeconds: idleSeconds)
 
         case .resting:
             // 休息倒计时确定性走完，完全不看 idleSeconds。
-            if state.trigger == .schedule, let deadline = state.scheduleDeadline,
-               wallDelta > Self.wallClockJumpThreshold {
-                // 时段强制 + 时间大跳变（合盖/睡眠唤醒）：用绝对 deadline 重算剩余，
-                // 递减计数器在 Timer 停摆期间会卡死（实机 bug：385:00）。
-                state.restRemainingSeconds = Self.secondsUntil(deadline, now: now())
+            if state.trigger == .schedule {
+                // 时段强制：与 scheduleRemainingSeconds 同源（上方已按 deadline 校准）。
+                state.restRemainingSeconds = state.scheduleRemainingSeconds
             } else {
-                // 正常 tick：用真实墙钟 delta 递减（workInterval 或未跳变的 schedule）。
+                // 正常 tick：用真实墙钟 delta 递减（workInterval）。
                 state.restRemainingSeconds = max(0, state.restRemainingSeconds - wallDelta)
             }
             state.restElapsedSeconds += wallDelta
@@ -231,15 +242,14 @@ public final class BreakEngine {
             if state.postponeCountdownSeconds == 0 {
                 // 推迟结束，重新触发原类型的休息。
                 if state.trigger == .schedule {
-                    // 时段强制：若时段本身也已结束（deadline 已过），则这段 episode
-                    // 直接结束（用户睡过了时段，无需再弹），回到全新工作区间。
-                    if let deadline = state.scheduleDeadline, now() >= deadline {
+                    // 时段已结束（剩余归零 / 墙钟 deadline 已过）→ episode 直接结束，
+                    // 回到全新工作区间，不再弹遮罩，也不再要求充能推迟。
+                    if state.scheduleRemainingSeconds == 0 ||
+                       (state.scheduleDeadline.map { now() >= $0 } ?? false) {
                         state.postponeDeadline = nil
                         resetWorkInterval()
                         return
                     }
-                    // 时段未结束：扣掉已推迟的时长，重新触发时段休息。
-                    state.scheduleRemainingSeconds = max(0, state.scheduleRemainingSeconds - state.postponedSeconds)
                 }
                 state.postponeDeadline = nil
                 enterResting(trigger: state.trigger)
@@ -362,10 +372,8 @@ public final class BreakEngine {
         state.buttonsEnabled = initialDelay == 0
 
         if trigger == .schedule {
-            // 时段强制：倒计时 = 距时段结束剩余秒数（语义是"这个时段还剩多久"）。
-            // 用逻辑值 scheduleRemainingSeconds（推迟时会扣减），deadline 仅作为
-            // "时间大跳变/快照恢复"的校准锚，不在每次重触发时都重算——
-            // 否则测试（及任何 elapsed 与真实时钟不同步的场景）会与逻辑值冲突。
+            // 时段强制：倒计时 = 距时段结束的墙钟剩余秒数（每个 tick 都按 wallDelta
+            // 递减、大跳变按 deadline 校准；推迟倒计时期间也照常递减）。
             // 不使用碎片抵扣——时段强制是"到点休息"，不是"工作了多久该歇"。
             state.restRemainingSeconds = max(0, state.scheduleRemainingSeconds)
             // 注意：不在此回满 postponeRemaining / skipRemaining——它们在整个时段
@@ -419,11 +427,15 @@ public final class BreakEngine {
         state.skipRemaining = 0                    // 互斥
         state.postponeFromRecharge = false
 
-        // 时段强制：推迟不能越过时段结束点。
+        // 时段强制：推迟不能越过时段结束点；若时段已结束则直接收尾进新一轮工作。
         let requested = fromRecharge ? config.scheduleRechargePostponeSeconds : friction.postponeDurationSeconds
         let actual = (state.trigger == .schedule)
             ? min(requested, max(0, state.scheduleRemainingSeconds))
             : requested
+        if state.trigger == .schedule, actual == 0 {
+            resetWorkInterval()
+            return
+        }
 
         state.postponedSeconds = actual
         state.postponeCountdownSeconds = actual

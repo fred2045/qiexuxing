@@ -562,15 +562,16 @@ final class BreakEngineTests: XCTestCase {
         let engine = BreakEngine()
         triggerSchedule(engine, remainingSeconds: 3 * 60)  // 时段只剩 3 分钟
         XCTAssertEqual(engine.state.restRemainingSeconds, 3 * 60)
-        passButtonDelay(engine)
+        passButtonDelay(engine)                     // 禁点 10 秒也消耗墙钟
 
-        engine.handle(.postpone)                    // 想推迟 10 分钟，但时段只剩 3 分钟
+        engine.handle(.postpone)                    // 想推迟 10 分钟，但时段只剩 2 分 50 秒
         XCTAssertEqual(engine.state.phase, .working)
-        XCTAssertEqual(engine.state.postponeCountdownSeconds, 3 * 60,
-                       "推迟时长应被时段剩余（3 分钟）截断，不能越过时段结束")
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, 3 * 60 - 10,
+                       "推迟时长应被时段真实剩余截断，不能越过时段结束")
     }
 
-    /// 时段强制推迟倒计时归零后，重新触发的倒计时 = 时段剩余 - 已推迟时长。
+    /// 时段强制推迟倒计时归零后，重新触发的倒计时 = 距时段结束的墙钟剩余。
+    /// 禁点等待与推迟时长都消耗同一个时段窗口，不会把已休息过的时间再加回来。
     func testSchedulePostponeRetriggerWithReducedWindow() {
         let engine = BreakEngine()
         triggerSchedule(engine, remainingSeconds: 30 * 60)  // 时段剩余 30 分钟
@@ -581,8 +582,8 @@ final class BreakEngineTests: XCTestCase {
         // 走完 10 分钟推迟倒计时
         work(engine, seconds: 10 * 60)
         XCTAssertEqual(engine.state.phase, .resting)
-        XCTAssertEqual(engine.state.restRemainingSeconds, 20 * 60,
-                       "重新触发时倒计时应 = 30分钟 - 10分钟推迟 = 20分钟")
+        XCTAssertEqual(engine.state.restRemainingSeconds, 30 * 60 - 10 - 10 * 60,
+                       "重新触发时倒计时应 = 距时段结束的真实墙钟剩余")
         XCTAssertEqual(engine.state.trigger, .schedule)
     }
 
@@ -770,8 +771,58 @@ final class BreakEngineTests: XCTestCase {
         // 5 分钟后重新弹遮罩：额度仍为 0，且无需再等禁点
         work(engine, seconds: 5 * 60)
         XCTAssertEqual(engine.state.phase, .resting)
-        XCTAssertEqual(engine.state.restRemainingSeconds, 5 * 60)
+        // 30 分钟窗口内已消耗 10 + 600 + 10 + 600 + 60 + 300 = 1580 秒
+        XCTAssertEqual(engine.state.restRemainingSeconds, 30 * 60 - 1580)
         XCTAssertTrue(engine.state.buttonsEnabled)
+    }
+
+    /// 实机 bug：中午时段 14:00 结束，却仍弹出「等 60 秒充能才能推迟 5 分钟」。
+    /// 根因是旧实现的 scheduleRemainingSeconds 只在推迟结束时扣 postponedSeconds，
+    /// 休息期间不递减；推迟结束重新进入休息时，把已经休息过的墙钟时间又加了回来，
+    /// 时段被一次次延长越过 14:00。现在时段剩余按墙钟单调递减，到点即结束 episode。
+    func testScheduleEndsAtDeadlineAfterMultiplePostpones() {
+        let engine = BreakEngine()
+        let window = 20 * 60
+        triggerSchedule(engine, remainingSeconds: window)
+
+        passButtonDelay(engine)                     // 10s
+        work(engine, seconds: 2 * 60)               // 休息 2 分钟
+        engine.handle(.postpone)                    // 第 1 次正常推迟 10 分钟
+        work(engine, seconds: 10 * 60)              // 推迟结束，已过 730s
+
+        passButtonDelay(engine)                     // 10s
+        engine.handle(.postpone)                    // 第 2 次推迟被时段剩余截断
+        let capped = window - 740
+        XCTAssertEqual(engine.state.postponeCountdownSeconds, capped)
+        work(engine, seconds: capped)               // 推迟走完 → 时段恰好结束
+
+        XCTAssertEqual(engine.state.scheduleRemainingSeconds, 0)
+        XCTAssertEqual(engine.state.trigger, .workInterval)
+        XCTAssertNil(engine.state.scheduleDeadline)
+        XCTAssertEqual(engine.state.postponeRechargeRemainingSeconds, 0)
+        XCTAssertEqual(engine.state.secondsUntilBreak, engine.config.workIntervalSeconds,
+                       "时段结束应直接开始新的 45 分钟工作区间，不再要求充能推迟")
+        engine.handle(.userActivityDetected)
+        XCTAssertEqual(engine.state.phase, .working)
+    }
+
+    /// 恢复快照时若 scheduleDeadline 已过，即使逻辑剩余被旧版本写成了正数，
+    /// 也必须以绝对 deadline 为准结束 episode，回到全新工作区间。
+    func testRestoreWithExpiredScheduleDeadlineEndsEpisode() throws {
+        let engine = BreakEngine()
+        triggerSchedule(engine, remainingSeconds: 30 * 60)
+        var snapshot = engine.state
+        snapshot.scheduleRemainingSeconds = 1800  // 模拟旧版漂移后的陈旧值
+        let data = try JSONEncoder().encode(snapshot)
+        var obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        obj["scheduleDeadline"] = Date().addingTimeInterval(-60).timeIntervalSinceReferenceDate
+        let restoredData = try JSONSerialization.data(withJSONObject: obj)
+        snapshot = try JSONDecoder().decode(BreakState.self, from: restoredData)
+
+        let restored = BreakEngine(config: BreakConfig(), restoring: snapshot)
+        XCTAssertEqual(restored.state.trigger, .workInterval)
+        XCTAssertNil(restored.state.scheduleDeadline)
+        XCTAssertEqual(restored.state.secondsUntilBreak, restored.config.workIntervalSeconds)
     }
 
     /// 禁点时长真相源：仅"时段 + 推迟额度为 0"时归零，其余照旧。
